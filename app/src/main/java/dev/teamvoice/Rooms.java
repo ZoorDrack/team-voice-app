@@ -1,0 +1,139 @@
+package dev.teamvoice;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+final class Rooms {
+    static final class Channel {
+        final long id, parent, order;
+        final String name, codec;
+        final boolean locked;
+        final List<Peer> peers = new ArrayList<>();
+
+        Channel(long id, long parent, long order, String name, String codec, boolean locked) {
+            this.id = id;
+            this.parent = parent;
+            this.order = order;
+            this.name = name;
+            this.codec = codec;
+            this.locked = locked;
+        }
+
+        boolean supported() { return "OpusVoice".equals(codec) || "OpusMusic".equals(codec); }
+    }
+
+    static final class Peer {
+        final int id;
+        final long db, channel;
+        final String name;
+        final boolean muted, deaf, away;
+
+        Peer(JSONObject p) throws JSONException {
+            id = p.getInt("id");
+            db = p.getLong("db");
+            channel = p.getLong("channel");
+            name = p.getString("name");
+            muted = p.getBoolean("muted");
+            deaf = p.getBoolean("deaf");
+            away = p.getBoolean("away");
+        }
+    }
+
+    final String server;
+    final int me;
+    final long room;
+    final boolean canTalk;
+    final Map<Long, Channel> channels = new LinkedHashMap<>();
+    final Map<Integer, Peer> peers = new HashMap<>();
+    final List<Row> rows;
+
+    Rooms(JSONObject json) throws JSONException {
+        server = json.getString("name");
+        me = json.getInt("me");
+        room = json.getLong("room");
+        canTalk = json.getBoolean("canTalk");
+        JSONArray list = json.getJSONArray("channels");
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject c = list.getJSONObject(i);
+            long id = c.getLong("id");
+            channels.put(id, new Channel(id, c.getLong("parent"), c.getLong("order"),
+                    c.getString("name"), c.getString("codec"), c.getBoolean("locked")));
+        }
+        JSONArray users = json.getJSONArray("clients");
+        for (int i = 0; i < users.length(); i++) {
+            Peer peer = new Peer(users.getJSONObject(i));
+            peers.put(peer.id, peer);
+            Channel channel = channels.get(peer.channel);
+            if (channel != null) channel.peers.add(peer);
+        }
+        for (Channel channel : channels.values()) {
+            channel.peers.sort(Comparator.comparing(p -> p.name, String.CASE_INSENSITIVE_ORDER));
+        }
+        rows = ordered(channels);
+    }
+
+    static final class Row {
+        final Channel channel;
+        final int depth;
+        Row(Channel c, int depth) { this.channel = c; this.depth = depth; }
+    }
+
+    // TeamSpeak's channel_order points to the preceding sibling, not a numeric rank.
+    static List<Row> ordered(Map<Long, Channel> all) {
+        Map<Long, List<Channel>> children = new HashMap<>();
+        for (Channel c : all.values()) {
+            long parent = all.containsKey(c.parent) ? c.parent : 0;
+            children.computeIfAbsent(parent, k -> new ArrayList<>()).add(c);
+        }
+        for (List<Channel> group : children.values()) {
+            group.sort(Comparator.comparingLong(c -> c.id));
+            Map<Long, Channel> after = new HashMap<>();
+            for (Channel c : group) after.putIfAbsent(c.order, c);
+            List<Channel> chain = new ArrayList<>();
+            Set<Long> seen = new HashSet<>();
+            Channel current = after.get(0L);
+            for (Channel fallback : group) {
+                while (current != null && seen.add(current.id)) {
+                    chain.add(current);
+                    current = after.get(current.id);
+                }
+                if (!seen.contains(fallback.id)) {
+                    chain.add(fallback);
+                    seen.add(fallback.id);
+                    current = after.get(fallback.id);
+                }
+            }
+            group.clear();
+            group.addAll(chain);
+        }
+        ArrayDeque<Row> pending = new ArrayDeque<>();
+        List<Row> result = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        pending.push(new Row(null, -1));
+        while (!pending.isEmpty()) {
+            Row row = pending.pop();
+            if (row.channel != null) {
+                if (!seen.add(row.channel.id)) continue;
+                result.add(row);
+            }
+            List<Channel> sub = children.get(row.channel == null ? 0L : row.channel.id);
+            if (sub != null) {
+                for (int i = sub.size() - 1; i >= 0; i--) pending.push(new Row(sub.get(i), row.depth + 1));
+            }
+        }
+        // Keep partial snapshots and malformed parent cycles visible.
+        for (Channel c : all.values()) if (!seen.contains(c.id)) result.add(new Row(c, 0));
+        return result;
+    }
+}

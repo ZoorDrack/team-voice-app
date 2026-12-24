@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'dev.teamvoice'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'dev.teamvoice'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions.unitTests.includeAndroidResources = true
+    // Rust strips the shared library as part of its release profile.
+    packaging.jniLibs.keepDebugSymbols += "**/libteamvoice.so"
+    sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('rust')
+}
+
+def buildVoice = tasks.register('buildVoice', Exec) {
+    workingDir rootProject.file('native')
+    inputs.files(fileTree(workingDir) { exclude 'target/**' })
+    outputs.file(layout.buildDirectory.file('rust/arm64-v8a/libteamvoice.so'))
+    environment 'ANDROID_SDK_ROOT', android.sdkDirectory.absolutePath
+    environment 'NDK_VERSION', android.ndkVersion
+    commandLine 'bash', 'build-android.sh', layout.buildDirectory.dir('rust').get().asFile.absolutePath
+}
+
+tasks.named('preBuild').configure { dependsOn buildVoice }
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.15.1'
+}

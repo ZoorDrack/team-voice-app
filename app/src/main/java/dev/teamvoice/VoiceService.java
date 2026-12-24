@@ -1,0 +1,372 @@
+package dev.teamvoice;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.os.Binder;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class VoiceService extends Service {
+    interface Listener {
+        void refresh();
+        void meter();
+        void notice(String text);
+    }
+
+    final class Local extends Binder {
+        VoiceService service() { return VoiceService.this; }
+    }
+
+    private static final String CALLS = "voice.calls";
+    private static final String LEAVE = "dev.teamvoice.LEAVE";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService storage = Executors.newSingleThreadExecutor();
+    private final ArrayDeque<String> missed = new ArrayDeque<>();
+    private IdentityStore identities;
+    private JSONObject identity;
+    private PowerManager.WakeLock wake;
+    private long handle;
+    private boolean held;
+    private Listener listener;
+    private String notificationText = "";
+    private final Runnable renewWake = new Runnable() {
+        @Override public void run() {
+            if (!active()) return;
+            wake.acquire(15 * 60_000L);
+            main.postDelayed(this, 10 * 60_000L);
+        }
+    };
+    private final Runnable timeout = () -> disconnect("Истекло время ожидания сервера");
+
+    String status = "";
+    String identityLabel = "Подготовка идентификатора…";
+    boolean identityBusy = true;
+    boolean muted, deaf;
+    SoundSettings sound;
+    Rooms rooms;
+    Rooms.Peer whisper;
+    AudioEngine audio;
+    final Set<Integer> speakers = new HashSet<>();
+
+    @Override public void onCreate() {
+        super.onCreate();
+        sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
+        identities = new IdentityStore(this);
+        loadIdentity(null);
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(CALLS,
+                "Голосовая связь", NotificationManager.IMPORTANCE_LOW));
+        wake = getSystemService(PowerManager.class).newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK, "TeamVoice:voice");
+        wake.setReferenceCounted(false);
+    }
+
+    void loadIdentity(android.net.Uri uri) {
+        if (active()) return;
+        identityBusy = true;
+        storage.execute(() -> {
+            try {
+                JSONObject value;
+                if (uri == null) value = identities.load();
+                else try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    value = identities.readExport(in);
+                }
+                main.post(() -> {
+                    setIdentity(value);
+                    identityBusy = false;
+                    if (uri != null) notice("Идентификатор импортирован");
+                    refresh();
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    identityBusy = false;
+                    if (identity == null) identityLabel = "Идентификатор недоступен";
+                    notice(uri == null ? "Ошибка хранилища Android" : "Не удалось прочитать экспорт TeamSpeak");
+                    refresh();
+                });
+            }
+        });
+    }
+
+    private void setIdentity(JSONObject value) {
+        identity = value;
+        identityLabel = "Уровень " + value.optInt("level") + "  ·  " + value.optString("uid");
+    }
+
+    @Override public IBinder onBind(Intent intent) { return new Local(); }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && LEAVE.equals(intent.getAction())) disconnect("");
+        if (!active()) stopSelf(startId);
+        return START_NOT_STICKY;
+    }
+
+    void listen(Listener target) {
+        listener = target;
+        if (target == null) {
+            hold(false);
+        } else {
+            refresh();
+            while (!missed.isEmpty()) target.notice(missed.removeFirst());
+        }
+    }
+
+    boolean active() { return handle != 0; }
+    boolean ready() { return !identityBusy && identity != null; }
+
+    void connect(Endpoint endpoint, String name, String password) {
+        if (active() || !ready()) return;
+        muted = false;
+        deaf = false;
+        held = false;
+        status = "Подключение…";
+        try {
+            Intent keepAlive = new Intent(this, VoiceService.class);
+            startForegroundService(keepAlive);
+            startForeground(1, notification(status));
+            handle = Bridge.open(json("host", endpoint.host, "port", endpoint.port, "name", name,
+                    "password", password, "identity", identity.optString("key"),
+                    "muted", muted, "deaf", deaf).toString());
+            if (!active()) throw new IllegalStateException();
+            renewWake.run();
+            main.postDelayed(timeout, 35000);
+            main.post(poll);
+            refresh();
+        } catch (RuntimeException e) {
+            disconnect("Не удалось запустить голосовую службу. Проверьте разрешения.");
+        }
+    }
+
+    private Notification notification(String text) {
+        notificationText = text;
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open = PendingIntent.getActivity(this, 1, new Intent(this, MainActivity.class), flags);
+        PendingIntent leave = PendingIntent.getService(this, 2,
+                new Intent(this, VoiceService.class).setAction(LEAVE), flags);
+        return new Notification.Builder(this, CALLS).setSmallIcon(R.drawable.wave)
+                .setContentTitle("TeamVoice").setContentText(text).setContentIntent(open)
+                .setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .addAction(new Notification.Action.Builder(null, "Отключиться", leave).build()).build();
+    }
+
+    private void refresh() {
+        if (active()) {
+            String text = rooms == null ? status : rooms.server + " · " +
+                    (muted || deaf ? "Микрофон выключен" : whisper != null ? "Шёпот" :
+                    sound.mode == VoiceGate.PTT ? "По кнопке" :
+                    sound.mode == VoiceGate.VOICE ? "Активация голосом" : "Открытый микрофон");
+            if (!notificationText.equals(text)) {
+                getSystemService(NotificationManager.class).notify(1, notification(text));
+            }
+        }
+        if (listener != null) listener.refresh();
+    }
+
+    private void notice(String text) {
+        if (listener != null) listener.notice(text);
+        else {
+            if (missed.size() >= 12) missed.removeFirst();
+            missed.addLast(text);
+        }
+    }
+
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (!active()) return;
+            try {
+                JSONArray events = new JSONArray(Bridge.poll(handle));
+                for (int i = 0; active() && i < events.length(); i++) event(events.getJSONObject(i));
+            } catch (JSONException e) {
+                disconnect("Ошибка данных сервера");
+            }
+            if (active()) {
+                if (listener != null) listener.meter();
+                main.postDelayed(this, 100);
+            }
+        }
+    };
+
+    private void event(JSONObject event) throws JSONException {
+        switch (event.getString("type")) {
+            case "state":
+                main.removeCallbacks(timeout);
+                Rooms updated = new Rooms(event);
+                if (rooms == null || rooms.room != updated.room) held = false;
+                rooms = updated;
+                if (whisper != null) {
+                    Rooms.Peer peer = rooms.peers.get(whisper.id);
+                    if (peer == null || peer.db != whisper.db) {
+                        cancelWhisper();
+                        notice("Собеседник вышел. Микрофон выключен.");
+                    } else whisper = peer;
+                }
+                if (audio == null) {
+                    long generation = handle;
+                    audio = new AudioEngine(this, handle, error -> main.post(() -> {
+                        if (generation == handle) disconnect(error);
+                    }));
+                    try { audio.start(sound); }
+                    catch (RuntimeException e) {
+                        disconnect("Аудиоустройство занято или недоступно");
+                        return;
+                    }
+                }
+                updateRoute();
+                refresh();
+                break;
+            case "retry":
+                if (whisper != null) cancelWhisper();
+                held = false;
+                rooms = null;
+                updateRoute();
+                status = "Восстановление соединения…";
+                main.postDelayed(timeout, 45000);
+                refresh();
+                break;
+            case "speakers":
+                speakers.clear();
+                JSONArray ids = event.getJSONArray("ids");
+                for (int i = 0; i < ids.length(); i++) speakers.add(ids.getInt(i));
+                break;
+            case "closed":
+                disconnect(event.getString("text"));
+                break;
+            case "level":
+                status = "Повышение уровня до " + event.getInt("level") + "…";
+                main.removeCallbacks(timeout);
+                main.postDelayed(timeout, 180000);
+                refresh();
+                break;
+            case "identity":
+                JSONObject value = event.getJSONObject("identity");
+                setIdentity(value);
+                storage.execute(() -> {
+                    try { identities.save(value); }
+                    catch (Exception e) { main.post(() -> notice("Не удалось сохранить новый уровень")); }
+                });
+                break;
+            case "message":
+                notice((event.getBoolean("poke") ? "Вас толкнул " : "") +
+                        event.getString("from") + "  ·  " + event.getString("text"));
+                break;
+            case "notice":
+                notice(event.getString("text"));
+                break;
+        }
+    }
+
+    private static JSONObject json(Object... items) {
+        JSONObject result = new JSONObject();
+        try {
+            for (int i = 0; i < items.length; i += 2) result.put((String) items[i], items[i + 1]);
+        } catch (JSONException e) { throw new IllegalArgumentException(e); }
+        return result;
+    }
+
+    private void send(JSONObject cmd) {
+        if (rooms == null || !Bridge.command(handle, cmd.toString())) notice("Команда не отправлена");
+    }
+
+    void move(long channel, String password) {
+        hold(false);
+        send(json("action", "move", "channel", channel, "password", password));
+    }
+
+    void message(Rooms.Peer peer, boolean poke, String text) {
+        send(json("action", poke ? "poke" : "text", "id", peer.id, "db", peer.db, "text", text));
+    }
+
+    void applySettings() {
+        held = false;
+        sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
+        if (audio != null) audio.configure(sound);
+        updateRoute();
+        refresh();
+    }
+
+    void hold(boolean down) {
+        held = down;
+        updateRoute();
+        if (listener != null) listener.meter();
+    }
+
+    void mute(boolean mic, boolean soundOff) {
+        held = false;
+        muted = mic;
+        deaf = soundOff;
+        updateRoute();
+        send(json("action", "mute", "mic", muted, "sound", deaf));
+        refresh();
+    }
+
+    void whisperTo(Rooms.Peer peer) {
+        if (rooms == null || peer.db == 0 || rooms.peers.get(peer.id) == null ||
+                rooms.peers.get(peer.id).db != peer.db) {
+            notice("Участник недоступен");
+            return;
+        }
+        held = false;
+        whisper = peer;
+        updateRoute();
+        refresh();
+    }
+
+    void cancelWhisper() {
+        whisper = null;
+        // Never resume an open microphone automatically after a private conversation.
+        mute(true, deaf);
+    }
+
+    private void updateRoute() {
+        if (audio == null) return;
+        Rooms.Channel channel = rooms == null ? null : rooms.channels.get(rooms.room);
+        boolean enabled = !muted && !deaf && rooms != null && rooms.canTalk &&
+                (whisper != null || (channel != null && channel.supported()));
+        audio.route = new AudioEngine.Route(whisper == null ? 0 : whisper.id,
+                whisper != null ? whisper.db : rooms == null ? 0 : rooms.room, enabled, deaf, held);
+    }
+
+    void disconnect(String reason) {
+        main.removeCallbacks(renewWake);
+        main.removeCallbacks(poll);
+        main.removeCallbacks(timeout);
+        if (audio != null) {
+            audio.stop();
+            audio = null;
+        }
+        if (active()) Bridge.close(handle);
+        handle = 0;
+        rooms = null;
+        whisper = null;
+        speakers.clear();
+        status = reason;
+        if (wake.isHeld()) wake.release();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        refresh();
+    }
+
+    @Override public void onDestroy() {
+        listener = null;
+        if (active()) disconnect("");
+        storage.shutdown();
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,11 @@
+.gradle/
+.idea/
+**/build/
+native/target/
+local.properties
+*.iml
+*.jks
+*.keystore
+*.apk
+.DS_Store
+*.p12
