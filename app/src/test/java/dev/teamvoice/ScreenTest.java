@@ -84,6 +84,51 @@ public class ScreenTest {
         }
     }
 
+    @Test public void eventSoundSettingsAreIndependentAndPersist() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var activity = controller.get();
+            var pack = new SoundPack(activity);
+            var pick = new java.util.concurrent.atomic.AtomicReference<SoundEvent>();
+            new EventDialog(new Ui(activity), pick::set, () -> {});
+            var dialog = ShadowAlertDialog.getLatestAlertDialog();
+            renderDialog(dialog, "soundCues");
+            View page = dialog.getWindow().getDecorView();
+            var event = SoundEvent.MOVED_IN;
+            var toggle = (android.widget.Switch) find(page, event.label);
+            assertTrue(toggle.isChecked());
+            for (var cue : SoundEvent.values()) {
+                assertNotNull(find(page, "Слушать · " + cue.label));
+                assertNotNull(find(page, "Заменить · " + cue.label));
+            }
+            toggle.performClick();
+            assertFalse(pack.enabled(event));
+            assertTrue(pack.enabled(SoundEvent.MOVED_OUT));
+            ((android.widget.SeekBar) find(page, "Громкость уведомлений")).setProgress(37);
+            assertEquals(37, pack.volume());
+            if (pack.hasVoices()) {
+                find(page, "Мужской").performClick();
+                assertEquals("notifications/default_male/connected.wav", pack.asset(SoundEvent.CONNECTED));
+                assertEquals("notifications/default/chat_message_inbound.wav", pack.asset(SoundEvent.ROOM_MESSAGE));
+                find(page, "Женский").performClick();
+                for (var cue : SoundEvent.values()) assertNotNull(pack.asset(cue));
+            }
+            var scroll = (android.widget.ScrollView) toggle.getParent().getParent().getParent();
+            scroll.scrollTo(0, ((View) toggle.getParent()).getTop() - 70);
+            renderDialog(dialog, "soundRooms");
+            find(page, "Заменить · " + event.label).performClick();
+            var choice = ShadowAlertDialog.getLatestAlertDialog();
+            renderDialog(choice, "soundChoice");
+            org.robolectric.Shadows.shadowOf(choice).clickOnItem(0);
+            assertEquals(event, pick.get());
+            choice.dismiss();
+            dialog.dismiss();
+            new EventDialog(new Ui(activity), pick::set, () -> {});
+            var second = ShadowAlertDialog.getLatestAlertDialog();
+            assertFalse(((android.widget.Switch) find(second.getWindow().getDecorView(), event.label)).isChecked());
+            second.dismiss();
+        }
+    }
+
     @Test public void pastedExportAcceptsIniAndRawButRejectsUid() {
         String key = "1234V" + "ABCD".repeat(25) + "=";
         assertEquals(key, IdentityStore.parseExport("  " + key + "\n"));
@@ -211,13 +256,15 @@ public class ScreenTest {
             View settings = soundDialog.getWindow().getDecorView();
             View events = find(settings, "События подключения");
             View sounds = find(settings, "Звуки событий");
+            View rosterNotices = find(settings, "Вход и выход с сервера");
             var list = (android.widget.ScrollView) events.getParent().getParent();
             list.scrollTo(0, list.getChildAt(0).getHeight());
             renderDialog(soundDialog, "soundEvents");
             events.performClick();
-            assertEquals(View.GONE, sounds.getVisibility());
-            events.performClick();
+            assertEquals(View.GONE, rosterNotices.getVisibility());
             assertEquals(View.VISIBLE, sounds.getVisibility());
+            events.performClick();
+            assertEquals(View.VISIBLE, rosterNotices.getVisibility());
             soundDialog.dismiss();
             session.status = "Подключение…";
             org.robolectric.util.ReflectionHelpers.setField(session, "handle", 7L);

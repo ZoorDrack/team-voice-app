@@ -18,11 +18,17 @@ final class SoundDialog {
     private final Ui ui;
     private final LinearLayout body;
 
-    SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply) {
+    SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply, Runnable eventSounds) {
         this.ui = ui;
         body = ui.line(true);
         ui.pad(body, 22, 12);
         SoundSettings s = new SoundSettings(prefs);
+        var sounds = ui.button("Звуки событий", ACTIVE, ACCENT, v -> eventSounds.run());
+        sounds.setCompoundDrawables(ui.icon(R.drawable.wave, ACCENT, 21), null,
+                ui.icon(R.drawable.next, ACCENT, 18), null);
+        ui.pad(sounds, 15, 11);
+        ui.add(body, sounds, 0);
+        ui.gap(body, 10);
         ui.add(body, ui.label("МИКРОФОН"), 32);
         RadioGroup group = new RadioGroup(ui.activity);
         String[] labels = {"Удерживать кнопку", "Активация голосом", "Всегда включён"};
@@ -50,14 +56,13 @@ final class SoundDialog {
         SeekBar volume = slider("Громкость", 0, 100, s.volume, "%");
         ui.add(body, ui.button("Устройства звука", TILE, TEXT, v -> DeviceSheet.show(ui, audio, apply)), 0);
         ui.gap(body, 12);
-        ui.add(body, ui.label("УВЕДОМЛЕНИЯ"), 32);
+        ui.add(body, ui.label("ТЕКСТОВЫЕ УВЕДОМЛЕНИЯ"), 32);
         Switch events = toggle("События подключения", prefs.getBoolean(SessionEvents.ENABLED, true), true);
         Switch mine = toggle("Моя связь и смена комнаты", prefs.getBoolean(SessionEvents.SELF, true), true);
         Switch members = toggle("Вход и выход с сервера", prefs.getBoolean(SessionEvents.MEMBERS, true), true);
         Switch moves = toggle("Переходы в мою комнату и из неё", prefs.getBoolean(SessionEvents.ROOM, true), true);
-        Switch sound = toggle("Звуки событий", prefs.getBoolean(SessionEvents.SOUND, true), true);
         Runnable visibility = () -> {
-            for (Switch option : new Switch[]{mine, members, moves, sound})
+            for (Switch option : new Switch[]{mine, members, moves})
                 option.setVisibility(events.isChecked() ? View.VISIBLE : View.GONE);
         };
         events.setOnCheckedChangeListener((button, on) -> visibility.run());
@@ -79,7 +84,7 @@ final class SoundDialog {
                     .putBoolean("echo", echo.isChecked()).putBoolean("agc", agc.isChecked())
                     .putBoolean(SessionEvents.ENABLED, events.isChecked()).putBoolean(SessionEvents.SELF, mine.isChecked())
                     .putBoolean(SessionEvents.MEMBERS, members.isChecked()).putBoolean(SessionEvents.ROOM, moves.isChecked())
-                    .putBoolean(SessionEvents.SOUND, sound.isChecked()).apply();
+                    .apply();
             apply.run();
         }, "Применить");
     }

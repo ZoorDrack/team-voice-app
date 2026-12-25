@@ -26,7 +26,8 @@ import android.widget.Toast;
 import static dev.teamvoice.Ui.*;
 
 public final class MainActivity extends Activity implements VoiceService.Listener {
-    private static final int AUDIO = 1, IMPORT = 2, PHOTO = 3;
+    private static final int AUDIO = 1, IMPORT = 2, PHOTO = 3, SOUND = 100;
+    private EventDialog eventDialog;
     private String photoScope;
     private Ui ui;
     private SharedPreferences prefs;
@@ -168,6 +169,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     @Override protected void onDestroy() {
+        if (eventDialog != null) eventDialog.dismiss();
         unbindService(binding);
         super.onDestroy();
     }
@@ -441,7 +443,36 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void sound() {
-        new SoundDialog(ui, prefs, service == null ? null : service.audio, () -> { if (service != null) service.applySettings(); });
+        new SoundDialog(ui, prefs, service == null ? null : service.audio,
+                () -> { if (service != null) service.applySettings(); },
+                () -> eventDialog = new EventDialog(ui, this::pickSound, () -> eventDialog = null));
+    }
+
+    private void pickSound(SoundEvent event) {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), SOUND + event.ordinal());
+        } catch (android.content.ActivityNotFoundException ex) {
+            notice("В системе нет приложения для выбора аудио");
+        }
+    }
+
+    private void importSound(SoundEvent event, android.net.Uri uri) {
+        var pack = new SoundPack(this);
+        new Thread(() -> {
+            try {
+                pack.importClip(event, uri);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (eventDialog != null) eventDialog.refresh(event);
+                    notice("Звук сохранён · " + event.label);
+                });
+            } catch (java.io.IOException | RuntimeException e) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed()) notice("Выберите аудиофайл до 10 секунд и 5 МБ. Прежний звук сохранён.");
+                });
+            }
+        }, "Import notification sound").start();
     }
 
     private void showIdentity() {
@@ -491,6 +522,11 @@ public final class MainActivity extends Activity implements VoiceService.Listene
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request >= SOUND && request < SOUND + SoundEvent.values().length) {
+            if (result == RESULT_OK && data != null && data.getData() != null)
+                importSound(SoundEvent.values()[request - SOUND], data.getData());
+            return;
+        }
         if (request == PHOTO && photoScope != null) {
             String scope = photoScope;
             photoScope = null;
