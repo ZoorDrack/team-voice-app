@@ -45,7 +45,7 @@ final class Rooms {
         final int id;
         final long db, channel;
         final String name, avatar, awayText, uid;
-        final boolean muted, deaf, away;
+        final boolean muted, deaf, away, recording;
         final Map<Long,String> icons = new LinkedHashMap<>();
         final List<String> badges = new ArrayList<>();
 
@@ -58,6 +58,7 @@ final class Rooms {
             muted = p.getBoolean("muted");
             deaf = p.getBoolean("deaf");
             away = p.getBoolean("away");
+            recording = p.optBoolean("recording");
             awayText = p.optString("awayText");
             avatar = p.optString("avatar");
             JSONArray list = p.optJSONArray("icons");
@@ -76,7 +77,8 @@ final class Rooms {
 
     final String server, uid, banner;
     final int me;
-    final long room;
+    final long room, channelGroup;
+    final Set<Long> groups = new HashSet<>();
     final boolean canTalk;
     final Map<Long, Channel> channels = new LinkedHashMap<>();
     final Map<Integer, Peer> peers = new HashMap<>();
@@ -89,6 +91,9 @@ final class Rooms {
         me = json.getInt("me");
         room = json.getLong("room");
         canTalk = json.getBoolean("canTalk");
+        channelGroup = json.optLong("channelGroup");
+        var assigned = json.optJSONArray("groups");
+        if (assigned != null) for (int i = 0; i < assigned.length(); i++) groups.add(assigned.getLong(i));
         JSONArray list = json.getJSONArray("channels");
         for (int i = 0; i < list.length(); i++) {
             JSONObject c = list.getJSONObject(i);

@@ -280,15 +280,18 @@ fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
             })
         })
         .collect();
+    let mut groups: Vec<_> = own.server_groups.iter().map(|g| g.0).collect();
+    groups.sort_unstable();
     let clients: Vec<_> = book.clients.values().map(|c| json!({
         "id":c.id.0, "channel":c.channel.0, "name":c.name, "db":c.database_id.0,
         "uid":c.uid.as_deref().map(ToString::to_string),
-        "muted":c.input_muted || !c.input_hardware_enabled,
+        "recording":c.is_recording, "muted":c.input_muted || !c.input_hardware_enabled,
         "deaf":c.output_muted || !c.output_hardware_enabled, "away": c.away_message.is_some(), "awayText":c.away_message.as_deref().unwrap_or_default(),
         "avatar":avatars::key(c).unwrap_or_default(), "icons":icons(book,c), "badges":c.badges
     })).collect();
     Some(json!({"type":"state","name":book.server.name,
         "uid":con.get_server_key().ok()?.get_uid(), "banner":book.server.hostbanner_gfx_url, "me":own.id.0, "room":own.channel.0,
+        "groups": groups, "channelGroup":own.channel_group.0,
         "canTalk": con.can_send_audio(), "channels":channels, "clients":clients}))
 }
 
@@ -451,7 +454,7 @@ impl Session {
                 Some(done) = writes.next(), if !writes.is_empty() => {
                     if let Some(hash) = done {
                         match issue(&mut con, Command::AnnounceAvatar { hash }) {
-                            Ok(h) => { requests.insert(h, None); },
+                            Ok(h) => { requests.insert(h, (None, false)); },
                             Err(error) => self.command_result(None, Some(error)),
                         }
                     } else { self.command_result(None, Some(upload_error.into())); }
@@ -476,8 +479,10 @@ impl Session {
                                 Command::Chat { serial, .. } => Some(*serial),
                                 _ => None,
                             };
+                            // TeamVoice History uses private control messages. Keep those silent.
+                            let personal = matches!(&cmd, Command::Text { text, .. } if !text.starts_with("!tvh1 "));
                             match issue(&mut con, cmd) {
-                                Ok(h) => { requests.insert(h, token); },
+                                Ok(h) => { requests.insert(h, (token, personal)); },
                                 Err(error) => self.command_result(token, Some(error)),
                             }
                         }
@@ -574,7 +579,10 @@ impl Session {
                         self.emit(json!({"type":"retry"}));
                     }
                     StreamItem::MessageResult(h, result) => {
-                        if let Some(token) = requests.remove(&h) {
+                        if let Some((token, personal)) = requests.remove(&h) {
+                            if personal && result.is_ok() {
+                                self.emit(json!({"type":"privateSent"}));
+                            }
                             let error = result.err().map(|error| match error.error {
                                 TsError::ChannelInvalidPassword => "Неверный пароль канала".to_string(),
                                 TsError::PermissionsClientInsufficient if token.is_some() =>

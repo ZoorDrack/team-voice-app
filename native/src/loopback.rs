@@ -120,6 +120,8 @@ fn ts6_loopback() {
     let sender = Client::new("TeamVoiceA");
     let first = sender.wait_for(|v| v["type"] == "state");
     assert_eq!(first["canTalk"], true);
+    assert!(first["groups"].is_array() && first["channelGroup"].is_number());
+    assert!(first["clients"][0]["recording"].is_boolean());
     println!(
         "Connected; channels: {}",
         first["channels"].as_array().unwrap().len()
@@ -274,6 +276,9 @@ fn ts6_loopback() {
         };
         sender.0.commands.try_send(cmd).unwrap();
         listener.wait_for(|v| v["type"] == "message" && v["text"] == "Тест" && v["poke"] == poke);
+        if !poke {
+            sender.wait_for(|v| v["type"] == "privateSent");
+        }
         println!("Message received, poke={poke}");
     }
     for mic in [true, false] {
