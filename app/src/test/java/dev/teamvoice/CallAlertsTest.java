@@ -48,12 +48,12 @@ public class CallAlertsTest {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         var events = new CallAlerts(app);
         var manager = shadowOf(app.getSystemService(NotificationManager.class));
-        events.roster("id", elsewhere, here, null, false);
+        events.roster("id", elsewhere, here, null);
         assertNotNull(manager.getNotification(CallAlerts.EVENT));
         events.clear();
         prefs.edit().putBoolean(SessionEvents.ENABLED, false).apply();
-        events.roster("id", elsewhere, here, null, false);
-        events.connection("id", "Связь потеряна", null, false);
+        events.roster("id", elsewhere, here, null);
+        events.connection("id", "Связь потеряна", null);
         assertNull(manager.getNotification(CallAlerts.EVENT));
     }
 
@@ -79,6 +79,7 @@ public class CallAlertsTest {
         assertEquals(3, notifications.size());
         var room = notifications.getNotification(CallAlerts.ROOM);
         assertEquals(Notification.VISIBILITY_PRIVATE, room.visibility);
+        assertEquals(Notification.GROUP_ALERT_SUMMARY, room.getGroupAlertBehavior());
         assertEquals("Аня · Лобби", room.extras.getString(Notification.EXTRA_TITLE));
         Intent target = shadowOf(room.contentIntent).getSavedIntent();
         assertEquals("session", target.getStringExtra(CallAlerts.SESSION));

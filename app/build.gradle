@@ -21,6 +21,10 @@ android {
     testOptions.unitTests.includeAndroidResources = true
     // Rust strips the shared library as part of its release profile.
     packaging.jniLibs.keepDebugSymbols += "**/libteamvoice.so"
+    // A personal build can include a local TeamSpeak pack. Do not redistribute its recordings.
+    def soundAssets = providers.gradleProperty('teamVoiceSoundAssets').orNull
+    if (soundAssets) sourceSets.main.assets.srcDir file(soundAssets)
+    androidResources.noCompress += 'wav'
     sourceSets.main.jniLibs.srcDir layout.buildDirectory.dir('rust')
 }
 

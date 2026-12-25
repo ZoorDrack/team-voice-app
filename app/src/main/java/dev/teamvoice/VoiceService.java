@@ -52,6 +52,7 @@ public final class VoiceService extends Service {
     private boolean held;
     private Listener listener;
     private CallAlerts alerts;
+    private EventPlayer sounds;
     private String notificationText = "";
     private final Runnable renewWake = new Runnable() {
         @Override public void run() {
@@ -81,6 +82,7 @@ public final class VoiceService extends Service {
         super.onCreate();
         sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
         alerts = new CallAlerts(this);
+        sounds = new EventPlayer(this, new SoundPack(this));
         identities = new IdentityStore(this);
         passwords = new PasswordStore(this);
         chatStore = new ChatStore(this);
@@ -155,6 +157,7 @@ public final class VoiceService extends Service {
         if (active() || !ready() || !login.matches()) return;
         sessionId = java.util.UUID.randomUUID().toString();
         alerts.clear();
+        sounds.stop();
         profile = login.profile;
         historyError = false;
         Endpoint endpoint = Endpoint.parse(profile.address);
@@ -232,6 +235,10 @@ public final class VoiceService extends Service {
         }
     };
 
+    private void cue(SoundEvent event) {
+        if (sounds != null && (!deaf || event == SoundEvent.DEAF)) sounds.play(event);
+    }
+
     private void event(JSONObject event) throws JSONException {
         switch (event.getString("type")) {
             case "state":
@@ -290,7 +297,8 @@ public final class VoiceService extends Service {
                     }
                 }
                 updateRoute();
-                alerts.roster(sessionId, previous, rooms, listener, deaf);
+                alerts.roster(sessionId, previous, rooms, listener);
+                for (var eventSound : SoundEvent.changes(previous, rooms)) cue(eventSound);
                 refresh();
                 break;
             case "avatar":
@@ -315,14 +323,18 @@ public final class VoiceService extends Service {
                 rooms = null;
                 updateRoute();
                 status = "Восстановление соединения…";
-                alerts.connection(sessionId, "Связь потеряна. Переподключение…", listener, deaf);
+                alerts.connection(sessionId, "Связь потеряна. Переподключение…", listener);
+                sounds.stop();
+                cue(SoundEvent.LOST);
                 main.postDelayed(timeout, 45000);
                 refresh();
                 break;
             case "speakers":
+                boolean whispering = speakers.stream().anyMatch(id -> id < 0);
                 speakers.clear();
                 JSONArray ids = event.getJSONArray("ids");
                 for (int i = 0; i < ids.length(); i++) speakers.add(ids.getInt(i));
+                if (!whispering && speakers.stream().anyMatch(id -> id < 0)) cue(SoundEvent.WHISPER);
                 break;
             case "closed":
                 disconnect(event.getString("text"));
@@ -346,15 +358,22 @@ public final class VoiceService extends Service {
                 String author = event.getString("from");
                 String message = event.getString("text");
                 chats.receive(channel, author, message);
+                if (rooms != null && (channel == ChatLog.SERVER || channel == rooms.room))
+                    cue(channel == ChatLog.SERVER ? SoundEvent.SERVER_MESSAGE : SoundEvent.ROOM_MESSAGE);
                 if (listener == null || !listener.reading(channel))
                     alerts.chat(sessionId, rooms, channel, author, message);
                 break;
             case "chatResult":
                 chats.result(event.getLong("serial"), event.getString("error"), false);
+                if (event.getString("error").isEmpty()) cue(SoundEvent.SENT);
+                break;
+            case "privateSent":
+                cue(SoundEvent.SENT);
                 break;
             case "message":
                 if (!event.getBoolean("poke") && sync.accept(rooms, event.optString("uid"), event.getString("text")))
                     break;
+                cue(event.getBoolean("poke") ? SoundEvent.POKE : SoundEvent.PRIVATE_MESSAGE);
                 if (event.getBoolean("poke"))
                     alerts.poke(sessionId, event.getString("from"), event.getString("text"));
                 notice((event.getBoolean("poke") ? "Вас толкнул " : "") +
@@ -497,8 +516,13 @@ public final class VoiceService extends Service {
 
     void mute(boolean mic, boolean soundOff) {
         held = false;
+        boolean changedOutput = deaf != soundOff, changedMic = muted != mic;
         muted = mic;
         deaf = soundOff;
+        if (changedOutput) {
+            if (sounds != null) sounds.stop();
+            cue(deaf ? SoundEvent.DEAF : SoundEvent.HEARING);
+        } else if (changedMic) cue(muted ? SoundEvent.MIC_OFF : SoundEvent.MIC_ON);
         updateRoute();
         send(json("action", "mute", "mic", muted, "sound", deaf));
         refresh();
@@ -541,9 +565,12 @@ public final class VoiceService extends Service {
             audio = null;
         }
         if (active()) Bridge.close(handle);
+        sounds.stop();
         if (rooms != null || !reason.isEmpty()) {
             String message = reason.isEmpty() ? "Отключено от «" + rooms.server + "»" : reason;
-            alerts.connection(sessionId, message, listener, deaf);
+            alerts.connection(sessionId, message, listener);
+            cue(rooms == null ? SoundEvent.FAILED :
+                    reason.isEmpty() ? SoundEvent.DISCONNECTED : SoundEvent.LOST);
         }
         if (rooms != null) Artwork.cancelAvatars(rooms.uid);
         sync.reset();
