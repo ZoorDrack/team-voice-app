@@ -48,14 +48,12 @@ final class SoundDialog {
         ui.gap(body, 16);
         ui.add(body, ui.label("ВОСПРОИЗВЕДЕНИЕ"), 32);
         SeekBar volume = slider("Громкость", 0, 100, s.volume, "%");
-        Switch speaker = toggle("Громкая связь", s.speaker, true);
-        ui.add(body, ui.text("Если громкая связь выключена, выход выбирает Android.", 13, SUB, false), 0);
+        ui.add(body, ui.button("Устройство вывода", TILE, TEXT, v -> AudioOutputs.show(ui, apply)), 0);
         ui.dialog("Настройки звука", body, () -> {
             prefs.edit().putInt("mode", group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId())))
                     .putInt("threshold", threshold.getProgress()).putInt("gain", gain.getProgress())
                     .putInt("volume", volume.getProgress()).putBoolean("noise", noise.isChecked())
-                    .putBoolean("echo", echo.isChecked()).putBoolean("agc", agc.isChecked())
-                    .putBoolean("speaker", speaker.isChecked()).apply();
+                    .putBoolean("echo", echo.isChecked()).putBoolean("agc", agc.isChecked()).apply();
             apply.run();
         }, "Применить");
     }

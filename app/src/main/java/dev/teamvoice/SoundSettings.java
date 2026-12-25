@@ -4,7 +4,8 @@ import android.content.SharedPreferences;
 
 final class SoundSettings {
     final int mode, threshold, gain, volume;
-    final boolean echo, noise, agc, speaker;
+    final boolean echo, noise, agc;
+    final String output;
 
     SoundSettings(SharedPreferences p) {
         mode = p.getInt("mode", VoiceGate.PTT);
@@ -14,6 +15,6 @@ final class SoundSettings {
         echo = p.getBoolean("echo", true);
         noise = p.getBoolean("noise", true);
         agc = p.getBoolean("agc", false);
-        speaker = p.getBoolean("speaker", false);
+        output = p.getString("output", p.getBoolean("speaker", false) ? "speaker" : "");
     }
 }

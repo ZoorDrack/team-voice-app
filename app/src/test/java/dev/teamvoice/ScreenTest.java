@@ -26,6 +26,33 @@ import static org.junit.Assert.*;
 @Config(sdk = 35, qualifiers = "ru-rRU-w390dp-h844dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class ScreenTest {
+    @Test public void chooseCommunicationDevice() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var activity = controller.get();
+            var manager = activity.getSystemService(android.media.AudioManager.class);
+            var speaker = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+                    .setType(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build();
+            var phone = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+                    .setType(android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE).build();
+            org.robolectric.Shadows.shadowOf(manager).setAvailableCommunicationDevices(java.util.List.of(speaker, phone));
+            var prefs = activity.getSharedPreferences("voice", 0);
+            prefs.edit().putBoolean("speaker", true).apply();
+            var routes = new AudioOutputs(activity);
+            Runnable apply = () -> routes.select(new SoundSettings(prefs).output);
+            apply.run();
+            assertEquals(speaker, manager.getCommunicationDevice());
+            AudioOutputs.show(new Ui(activity), apply);
+            View root = org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView();
+            render((View) find(root, "Устройство вывода").getParent().getParent(), "routes", 780, 590);
+            ((View) find(root, "Телефон").getParent()).performClick();
+            assertEquals(phone, manager.getCommunicationDevice());
+            routes.onAudioDevicesRemoved(new android.media.AudioDeviceInfo[]{phone});
+            assertNull(manager.getCommunicationDevice());
+            assertEquals("", new SoundSettings(prefs).output);
+            routes.close();
+        }
+    }
+
     @Test public void loginAndSoundSettings() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
         VoiceService session = new VoiceService();

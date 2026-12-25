@@ -3,7 +3,6 @@ package dev.teamvoice;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.media.AudioAttributes;
-import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
@@ -14,7 +13,6 @@ import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.AudioEffect;
 import android.media.audiofx.AutomaticGainControl;
 import android.media.audiofx.NoiseSuppressor;
-import android.os.Build;
 import android.os.Process;
 
 import java.util.function.Consumer;
@@ -44,7 +42,7 @@ final class AudioEngine {
     private final AudioManager manager;
     private final AudioFocusRequest focus;
     private final Consumer<String> failure;
-    private final boolean previousSpeaker;
+    private final AudioOutputs outputs;
     private final int previousMode;
     private volatile SoundSettings settings;
     private volatile boolean running, hasFocus;
@@ -61,7 +59,7 @@ final class AudioEngine {
         this.failure = failure;
         manager = context.getSystemService(AudioManager.class);
         previousMode = manager.getMode();
-        previousSpeaker = manager.isSpeakerphoneOn();
+        outputs = new AudioOutputs(context);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(CALL)
                 .setOnAudioFocusChangeListener(change -> {
@@ -83,30 +81,14 @@ final class AudioEngine {
     }
 
     void configure(SoundSettings config) {
-        boolean change = settings == null || settings.speaker != config.speaker;
         settings = config;
-        if (!change) return;
-        if (Build.VERSION.SDK_INT >= 31) {
-            if (!config.speaker) {
-                manager.clearCommunicationDevice();
-                return;
-            }
-            for (AudioDeviceInfo device : manager.getAvailableCommunicationDevices()) {
-                if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                    manager.setCommunicationDevice(device);
-                    break;
-                }
-            }
-        } else {
-            manager.setSpeakerphoneOn(config.speaker);
-        }
+        outputs.select(config.output);
     }
 
     void stop() {
         running = false;
         manager.abandonAudioFocusRequest(focus);
-        if (Build.VERSION.SDK_INT >= 31) manager.clearCommunicationDevice();
-        else manager.setSpeakerphoneOn(previousSpeaker);
+        outputs.close();
         manager.setMode(previousMode);
     }
 
@@ -204,6 +186,7 @@ final class AudioEngine {
                     .setBufferSizeInBytes(Math.max(min, FRAME * 8))
                     .setTransferMode(AudioTrack.MODE_STREAM).build();
             short[] stereo = new short[FRAME * 2];
+            outputs.playback(output);
             output.play();
             while (running) {
                 if (!Bridge.play(handle, stereo)) throw new IllegalStateException();
@@ -218,6 +201,7 @@ final class AudioEngine {
         } catch (RuntimeException e) {
             if (running) failure.accept("Сбой воспроизведения звука");
         } finally {
+            outputs.playback(null);
             if (output != null) output.release();
         }
     }
