@@ -9,3 +9,6 @@ local.properties
 *.apk
 .DS_Store
 *.p12
+history/config.json
+history/data/
+*.identity

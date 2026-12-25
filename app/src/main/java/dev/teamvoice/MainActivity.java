@@ -129,7 +129,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
                 progress.setGravity(Gravity.CENTER);
                 progress.addView(new android.widget.ProgressBar(this));
                 ui.gap(progress, 20);
-                progress.addView(ui.text(service.status, 18, TEXT, true));
+                ui.add(progress, ui.centeredTitle(service.status, 18), 0);
                 ui.gap(progress, 24);
                 ui.add(progress, ui.button("Отменить подключение", TILE, TEXT, v -> service.disconnect("")), 0);
                 screen(progress);
@@ -181,7 +181,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             ui.pad(empty, 20, 32);
             empty.addView(ui.image(R.drawable.bookmark, ACCENT, 40), ui.dp(40), ui.dp(40));
             ui.gap(empty, 16);
-            empty.addView(ui.text("Первое подключение", 18, TEXT, true));
+            ui.add(empty, ui.centeredTitle("Первое подключение", 18), 0);
             ui.gap(empty, 6);
             TextView detail = ui.text("Сохраните адрес TeamSpeak и ник, чтобы входить одним нажатием.", 14, SUB, false);
             detail.setGravity(Gravity.CENTER);
@@ -239,6 +239,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         }
         if (service != null && !service.status.isEmpty()) {
             TextView status = ui.text(service.status, 14, RED, false);
+            status.setGravity(Gravity.CENTER);
             ui.pad(status, 2, 8);
             ui.add(page, status, 0);
         }
@@ -280,7 +281,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     private void delete(ServerBook.Profile profile) {
         if (profile == null || loading) return;
         new AlertDialog.Builder(this).setTitle("Удалить сервер?")
-                .setMessage(profile.label() + " и пароли этой записи будут удалены с устройства.")
+                .setMessage(profile.label() + ", пароли и локальная история чатов будут удалены с устройства.")
                 .setPositiveButton("Удалить", (d,w) -> save(null, false))
                 .setNegativeButton("Отмена", null).show();
     }
@@ -292,6 +293,8 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         editor.saving(true);
         secrets.editProfile(before, login, () -> {
             book.save(before, login == null ? null : login.profile);
+            if (before != null && (login == null || !before.key().equals(login.profile.key())))
+                new ChatStore(this).forget(before.key());
             if (isDestroyed()) return;
             loading = false;
             if (service != null) service.status = "";

@@ -212,6 +212,7 @@ fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
         .collect();
     let clients: Vec<_> = book.clients.values().map(|c| json!({
         "id":c.id.0, "channel":c.channel.0, "name":c.name, "db":c.database_id.0,
+        "uid":c.uid.as_deref().map(ToString::to_string),
         "muted":c.input_muted || !c.input_hardware_enabled,
         "deaf":c.output_muted || !c.output_hardware_enabled, "away": c.away_message.is_some(), "awayText":c.away_message.as_deref().unwrap_or_default(),
         "avatar":avatars::key(c).unwrap_or_default()
@@ -407,6 +408,7 @@ impl Session {
                                     }
                                     MessageTarget::Client(_) | MessageTarget::Poke(_) => {
                                         self.emit(json!({"type":"message","from":invoker.name,
+                                            "uid":invoker.uid.as_deref().map(ToString::to_string),
                                             "poke":matches!(target, MessageTarget::Poke(_)), "text":message}));
                                     }
                                 }

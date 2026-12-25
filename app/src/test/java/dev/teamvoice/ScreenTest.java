@@ -77,6 +77,12 @@ public class ScreenTest {
             find(root, "Настройки звука").performClick();
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
             ShadowAlertDialog.getLatestAlertDialog().dismiss();
+            session.status = "Подключение…";
+            org.robolectric.util.ReflectionHelpers.setField(session, "handle", 7L);
+            activity.refresh();
+            render(root, "connecting");
+            assertCentered(root, "Подключение…");
+            org.robolectric.util.ReflectionHelpers.setField(session, "handle", 0L);
         }
     }
 
@@ -190,6 +196,14 @@ public class ScreenTest {
             find(panel.body, "Чат комнаты").performClick();
             assertTrue(find(panel.body, "Нет права говорить  ·  Лобби").isShown());
             assertEquals(View.GONE, talk.getVisibility());
+            session.muted = true;
+            panel.refresh();
+            render(panel.body, "emptyChat");
+            assertNull(find(panel.body, "Нет права говорить  ·  Лобби"));
+            assertCentered(panel.body, "Пока нет сообщений");
+            find(panel.body, "Чат сервера").performClick();
+            render(panel.body, "emptyServerChat");
+            assertCentered(panel.body, "Пока нет сообщений");
         }
     }
 
@@ -201,7 +215,7 @@ public class ScreenTest {
                 {"name":"Орбита","uid":"test","me":1,"room":7,"canTalk":true,
                 "channels":[{"id":7,"parent":0,"order":0,"name":"Star Citizen","locked":false,"codec":"OpusVoice"}],
                 "clients":[
-                  {"id":1,"db":10,"channel":7,"name":"Саша","muted":false,"deaf":false,"away":false},
+                  {"id":1,"db":10,"channel":7,"name":"Саша","uid":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","muted":false,"deaf":false,"away":false},
                   {"id":2,"db":20,"channel":7,"name":"Кирилл","muted":false,"deaf":false,"away":false},
                   {"id":3,"db":30,"channel":7,"name":"Феликс","muted":false,"deaf":false,"away":false}]}
                 """));
@@ -244,6 +258,15 @@ public class ScreenTest {
             service.sound = new SoundSettings(prefs);
             panel.refresh();
             render(panel.body, "voiceChat");
+            find(panel.body, "История чата").performClick();
+            var history = ShadowAlertDialog.getLatestAlertDialog();
+            var content = history.getWindow().getDecorView();
+            assertNotNull(find(content, "Мой UID на сервере"));
+            render((View) find(content, "UID бота").getParent(), "historyDialog", 670, 1240);
+            ((EditText) find(content, "UID бота")).setText("incorrect");
+            history.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            assertTrue(history.isShowing());
+            history.dismiss();
             assertEquals(View.GONE, talk.getVisibility());
             assertTrue(find(panel.body, "Отключиться").isShown());
             assertEquals(0, log.conversation(7).unread);
@@ -300,6 +323,16 @@ public class ScreenTest {
             assertFalse(chat.open());
             assertEquals("", server.getText().toString());
         }
+    }
+
+    private static void assertCentered(View root, String text) {
+        TextView label = (TextView) find(root, text);
+        assertTrue(label.isShown());
+        int[] pos = new int[2];
+        label.getLocationInWindow(pos);
+        int center = pos[0] + label.getPaddingLeft()
+                + Math.round((label.getLayout().getLineLeft(0) + label.getLayout().getLineRight(0)) / 2);
+        assertEquals(text, root.getWidth() / 2, center, 2);
     }
 
     private static View find(View root, String... labels) {

@@ -91,6 +91,12 @@ final class Ui {
         return t;
     }
 
+    TextView centeredTitle(String s, int size) {
+        TextView title = text(s, size, TEXT, true);
+        title.setGravity(Gravity.CENTER);
+        return title;
+    }
+
     TextView label(String s) {
         TextView t = text(s, 12, SUB, true);
         t.setLetterSpacing(0.08f);

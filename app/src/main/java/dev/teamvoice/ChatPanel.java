@@ -39,7 +39,9 @@ final class ChatPanel {
     private final Consumer<Boolean> visibility;
     private final LinearLayout[] buttons = new LinearLayout[3];
     private final TextView[] badges = new TextView[3];
-    private final TextView heading, audience, unread;
+    private final TextView heading, audience, unread, historyStatus;
+    private final ImageView archive;
+    private Consumer<ChatLog.Conversation> historyAction;
     private final EditText input;
     private final ImageView send;
     private final ListView list;
@@ -108,7 +110,18 @@ final class ChatPanel {
         unread.setOnClickListener(v -> bottom());
         unread.setVisibility(View.GONE);
         info.addView(unread);
+        ui.gap(info, 6);
+        archive = ui.action(R.drawable.history, "История чата", ACCENT, v -> {
+            if (current != null && historyAction != null) historyAction.accept(current);
+        });
+        archive.setBackground(ui.touch(PANEL, 13));
+        info.addView(archive, ui.dp(44), ui.dp(44));
         ui.add(body, info, 0);
+        historyStatus = ui.text("", 13, SUB, false);
+        historyStatus.setGravity(Gravity.CENTER);
+        ui.pad(historyStatus, 18, 5);
+        historyStatus.setVisibility(View.GONE);
+        ui.add(body, historyStatus, 0);
 
         FrameLayout timeline = new FrameLayout(ui.activity);
         list = new ListView(ui.activity);
@@ -131,9 +144,9 @@ final class ChatPanel {
         empty.setGravity(Gravity.CENTER);
         empty.addView(ui.image(R.drawable.chat, SUB, 32), ui.dp(32), ui.dp(32));
         ui.gap(empty, 10);
-        empty.addView(ui.text("Пока нет сообщений", 17, TEXT, true));
+        ui.add(empty, ui.centeredTitle("Пока нет сообщений", 17), 0);
         ui.gap(empty, 5);
-        TextView hint = ui.text("Здесь появятся сообщения, полученные после подключения.", 13, SUB, false);
+        TextView hint = ui.text("Здесь появятся сообщения этого чата.", 13, SUB, false);
         ui.pad(hint, 26, 0);
         hint.setGravity(Gravity.CENTER);
         ui.add(empty, hint, 0);
@@ -175,6 +188,8 @@ final class ChatPanel {
     }
 
     boolean open() { return tab != TREE; }
+    ChatLog.Conversation current() { return current; }
+    void onHistory(Consumer<ChatLog.Conversation> action) { historyAction = action; }
 
     void bind(Rooms state) {
         rooms = state;
@@ -260,6 +275,11 @@ final class ChatPanel {
     void refresh() {
         if (rooms == null || revision == log.revision) return;
         revision = log.revision;
+        if (open()) {
+            historyStatus.setText(current.status);
+            historyStatus.setVisibility(current.status.isEmpty() ? View.GONE : View.VISIBLE);
+            archive.setImageTintList(android.content.res.ColorStateList.valueOf(current.synced ? 0xff46e5a1 : ACCENT));
+        }
         if (open() && rendered != current.revision) {
             boolean scroll = !list.canScrollVertically(1);
             rendered = current.revision;
@@ -325,6 +345,8 @@ final class ChatPanel {
             text.setTextIsSelectable(true);
             bubble.addView(text, -2, -2);
             String time = clock.format(new Date(m.time));
+            if (!android.text.format.DateUtils.isToday(m.time))
+                time = android.text.format.DateFormat.getDateFormat(ui.activity).format(new Date(m.time)) + "  " + time;
             if (m.mine() && !m.failed()) time += m.error == null ? "  ·  Отправка…" : "  ✓";
             TextView meta = ui.text(time, 11, SUB, false);
             meta.setGravity(Gravity.END);

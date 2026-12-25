@@ -98,6 +98,7 @@ final class ChannelPanel {
         tabGap = new View(ui.activity);
         ui.add(header, tabGap, 10);
         chat = new ChatPanel(ui, service.chats, service::chat, this::toggleChat);
+        chat.onHistory(current -> HistoryDialog.show(ui, service, current));
         ui.add(header, chat.tabs, 45);
         ui.add(body, header, 0);
         list = new ListView(ui.activity);
@@ -153,6 +154,7 @@ final class ChannelPanel {
 
     private void toggleChat(boolean open) {
         service.hold(false);
+        if (open) service.history(chat.current());
         serverCard.setVisibility(open ? View.GONE : View.VISIBLE);
         tabGap.setVisibility(open ? View.GONE : View.VISIBLE);
         list.setVisibility(open ? View.GONE : View.VISIBLE);
@@ -174,7 +176,8 @@ final class ChannelPanel {
         boolean whisper = service.whisper != null;
         // Whisper always requires a deliberate press, even with voice activation.
         boolean automatic = service.sound.mode == VoiceGate.VOICE && !whisper;
-        boolean restricted = automatic && (!rooms.canTalk || (room != null && !room.supported()));
+        boolean restricted = automatic && !service.muted && !service.deaf
+                && (!rooms.canTalk || (room != null && !room.supported()));
         talk.setVisibility(automatic ? View.GONE : View.VISIBLE);
         destinationRow.setVisibility(chat.open() && !whisper && !restricted ? View.GONE : View.VISIBLE);
         String text = room == null ? "Вход в канал…" : room.name;

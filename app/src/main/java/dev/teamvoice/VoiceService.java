@@ -68,6 +68,9 @@ public final class VoiceService extends Service {
     Rooms.Peer whisper;
     AudioEngine audio;
     final ChatLog chats = new ChatLog();
+    private final HistorySync sync = new HistorySync(chats);
+    private ChatStore chatStore;
+    private boolean historyError;
     final ConnectionStatus network = new ConnectionStatus();
     final Set<Integer> speakers = new HashSet<>();
 
@@ -76,6 +79,7 @@ public final class VoiceService extends Service {
         sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
         identities = new IdentityStore(this);
         passwords = new PasswordStore(this);
+        chatStore = new ChatStore(this);
         book = new ServerBook(getSharedPreferences("voice", MODE_PRIVATE));
         loadIdentity(null);
         NotificationManager notifications = getSystemService(NotificationManager.class);
@@ -143,6 +147,7 @@ public final class VoiceService extends Service {
     void connect(Login login) {
         if (active() || !ready() || !login.matches()) return;
         profile = login.profile;
+        historyError = false;
         Endpoint endpoint = Endpoint.parse(profile.address);
         pendingServer = login.server.remember ? login.server : null;
         pendingStart = login.channel.remember ? login.channel : null;
@@ -211,6 +216,7 @@ public final class VoiceService extends Service {
                 disconnect("Ошибка данных сервера");
             }
             if (active()) {
+                sync.tick();
                 if (listener != null) listener.meter();
                 main.postDelayed(this, 100);
             }
@@ -246,7 +252,13 @@ public final class VoiceService extends Service {
                     }
                     pendingRoom = null;
                 }
+                if (rooms != null && rooms.room > 0 && rooms.room != updated.room)
+                    sync.cancel(chats.conversation(rooms.room));
                 rooms = updated;
+                if (profile != null) {
+                    bindHistory(ChatLog.SERVER);
+                    if (rooms.room > 0) bindHistory(rooms.room);
+                }
                 if (whisper != null) {
                     Rooms.Peer peer = rooms.peers.get(whisper.id);
                     if (peer == null || peer.db != whisper.db) {
@@ -279,6 +291,7 @@ public final class VoiceService extends Service {
                 break;
             case "retry":
                 if (rooms != null) Artwork.cancelAvatars(rooms.uid);
+                sync.reset();
                 chats.clear();
                 network.reset();
                 pendingRoom = null;
@@ -319,6 +332,8 @@ public final class VoiceService extends Service {
                 chats.result(event.getLong("serial"), event.getString("error"), false);
                 break;
             case "message":
+                if (!event.getBoolean("poke") && sync.accept(rooms, event.optString("uid"), event.getString("text")))
+                    break;
                 notice((event.getBoolean("poke") ? "Вас толкнул " : "") +
                         event.getString("from") + "  ·  " + event.getString("text"));
                 break;
@@ -361,6 +376,30 @@ public final class VoiceService extends Service {
     boolean requestAvatar(String name) {
         return active() && rooms != null &&
                 Bridge.command(handle, json("action", "avatar", "key", name).toString());
+    }
+
+    private void bindHistory(long channel) {
+        String scope = ChatStore.scope(profile.key(), identity.optString("uid"), rooms, channel);
+        chatStore.bind(chats, channel, scope, () -> {
+            if (listener != null && rooms != null) listener.meter();
+        }, () -> {
+            if (!historyError) notice("Не удалось открыть или сохранить локальную историю чата");
+            historyError = true;
+        });
+    }
+
+    void history(ChatLog.Conversation chat) {
+        if (active() && rooms != null) sync.start(rooms, chat, (peer, text) -> message(peer, false, text));
+    }
+
+    boolean configureHistory(ChatLog.Conversation chat, String bot) {
+        if (!active() || rooms == null || chat.scope == null || chat != chats.conversation(chat.channel)
+                || (chat.channel != 0 && chat.channel != rooms.room)) return false;
+        sync.cancel(chat);
+        chatStore.setBot(chat.scope, bot);
+        chat.bot = bot;
+        history(chat);
+        return true;
     }
 
     boolean chat(long channel, String text) {
@@ -440,6 +479,7 @@ public final class VoiceService extends Service {
         }
         if (active()) Bridge.close(handle);
         if (rooms != null) Artwork.cancelAvatars(rooms.uid);
+        sync.reset();
         chats.clear();
         network.reset();
         profile = null;

@@ -43,12 +43,13 @@ final class Rooms {
     static final class Peer {
         final int id;
         final long db, channel;
-        final String name, avatar, awayText;
+        final String name, avatar, awayText, uid;
         final boolean muted, deaf, away;
 
         Peer(JSONObject p) throws JSONException {
             id = p.getInt("id");
             db = p.getLong("db");
+            uid = p.optString("uid", "");
             channel = p.getLong("channel");
             name = p.getString("name");
             muted = p.getBoolean("muted");

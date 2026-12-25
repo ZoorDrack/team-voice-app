@@ -1,0 +1,29 @@
+[Unit]
+Description=TeamVoice History for TeamSpeak
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=180
+StartLimitBurst=4
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=teamvoice-history
+StateDirectoryMode=0700
+LoadCredential=config.json:/etc/teamvoice-history/config.json
+ExecStart=/usr/local/bin/teamvoice-history %d/config.json /var/lib/teamvoice-history
+Restart=on-failure
+RestartSec=30s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+
+[Install]
+WantedBy=multi-user.target

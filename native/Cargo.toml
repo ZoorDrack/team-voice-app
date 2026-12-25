@@ -1,11 +1,19 @@
 [package]
 name = "teamvoice"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
+
+[features]
+history = []
+
+[[bin]]
+name = "teamvoice-history"
+path = "src/bin/teamvoice-history.rs"
+required-features = ["history"]
 
 [dependencies]
 audiopus = "0.3.0-rc.0"
