@@ -137,7 +137,11 @@ public class ScreenTest {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get();
             VoiceService session = new VoiceService();
-            session.sound = new SoundSettings(activity.getSharedPreferences("test", 0));
+            var initial = activity.getSharedPreferences("test", 0);
+            assertEquals(VoiceGate.VOICE, new SoundSettings(initial).mode);
+            initial.edit().putInt("mode", VoiceGate.PTT).apply();
+            session.sound = new SoundSettings(initial);
+            assertEquals(VoiceGate.PTT, session.sound.mode);
             session.rooms = new Rooms(new JSONObject("""
                 {"type":"state","name":"Орбита","uid":"test","me":1,"room":1,"canTalk":true,
                 "channels":[
@@ -150,6 +154,7 @@ public class ScreenTest {
                 "clients":[
                 {"id":1,"db":10,"channel":1,"name":"Саша","badges":"overwolf=0:badges=0005232e-538e-4cb2-93b6-d7d83e873829","icons":[{"id":300,"name":"Server Admin"}],"muted":false,"deaf":false,"away":false},
                 {"id":3,"db":30,"channel":1,"name":"Феликс","avatar":"demo-avatar","muted":false,"deaf":false,"away":true,"awayText":"На обеде"},
+                {"id":4,"db":40,"channel":2,"name":"Алина","muted":false,"deaf":false,"away":false},
                 {"id":2,"db":20,"channel":1,"name":"Кирилл","muted":false,"deaf":false,"away":false}]}
                 """));
             session.audio = new AudioEngine(activity, 0, message -> fail(message));
@@ -206,6 +211,13 @@ public class ScreenTest {
             render(panel.body, "channelsLive");
             ListView tree = (ListView) panel.body.getChildAt(2);
             assertEquals(9, tree.getCount());
+            assertNull(find(tree, "Алина"));
+            View squad = (View) find(tree, "Эскадрилья").getParent();
+            find(squad, "Развернуть").performClick();
+            panel.refresh();
+            render(panel.body, "expanded");
+            assertEquals(10, tree.getCount());
+            assertNotNull(find(tree, "Алина"));
             assertNotNull(find(tree, "Отошёл · На обеде"));
             int heightWithButton = tree.getHeight();
             View talk = find(panel.body, "Удерживайте, чтобы говорить");
@@ -316,6 +328,7 @@ public class ScreenTest {
                   {"id":2,"db":20,"channel":7,"name":"Кирилл","muted":false,"deaf":false,"away":false},
                   {"id":3,"db":30,"channel":7,"name":"Феликс","muted":false,"deaf":false,"away":false}]}
                 """));
+            activity.getSharedPreferences("test", 0).edit().putInt("mode", VoiceGate.PTT).apply();
             service.sound = new SoundSettings(activity.getSharedPreferences("test", 0));
             service.audio = new AudioEngine(activity, 0, message -> fail(message));
             service.audio.route = new AudioEngine.Route(0, 7, true, false, false);

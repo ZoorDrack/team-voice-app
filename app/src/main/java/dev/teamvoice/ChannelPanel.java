@@ -37,7 +37,8 @@ final class ChannelPanel {
     private final LinearLayout destinationRow, recipient;
     private final View tabGap;
     private final TreeAdapter adapter = new TreeAdapter();
-    private final Set<Long> collapsed = new HashSet<>();
+    private final Set<Long> expanded = new HashSet<>();
+    private final Set<Long> parents = new HashSet<>();
     private Set<Integer> lastSpeakers = new HashSet<>();
     private long currentRoom;
     private int buttonColor, revision = -1;
@@ -281,14 +282,14 @@ final class ChannelPanel {
         title.setText(rooms.server);
         updateSummary();
         boolean moved = rooms.room != currentRoom;
+        expanded.retainAll(rooms.channels.keySet());
         currentRoom = rooms.room;
         if (moved) {
+            expanded.add(currentRoom);
+            // Show the path to nested rooms without unfolding the parents' participant lists.
+            parents.clear();
             Rooms.Channel c = rooms.channels.get(currentRoom);
-            Set<Long> seen = new HashSet<>();
-            while (c != null && seen.add(c.id)) {
-                collapsed.remove(c.id);
-                c = rooms.channels.get(c.parent);
-            }
+            while (c != null && c.parent != 0 && parents.add(c.parent)) c = rooms.channels.get(c.parent);
         }
         int currentIndex = adapter.rebuild();
         if (moved && currentIndex >= 0) list.setSelection(Math.max(0, currentIndex - 1));
@@ -441,8 +442,8 @@ final class ChannelPanel {
                 if (row.channel.id == currentRoom) currentIndex = rows.size();
                 rows.add(row);
                 users.add(null);
-                if (collapsed.contains(row.channel.id)) {
-                    hiddenBelow = row.depth;
+                if (!expanded.contains(row.channel.id)) {
+                    if (!parents.contains(row.channel.id)) hiddenBelow = row.depth;
                 } else {
                     for (Rooms.Peer user : row.channel.peers) {
                         rows.add(row);
@@ -490,11 +491,12 @@ final class ChannelPanel {
                 ui.pad(total, 6, 1);
                 view.addView(total);
             }
-            ImageView expand = ui.image(collapsed.contains(c.id) ? R.drawable.next : R.drawable.down, TEXT, 18);
-            expand.setContentDescription(collapsed.contains(c.id) ? "Развернуть" : "Свернуть");
+            ImageView expand = ui.image(!expanded.contains(c.id) ? R.drawable.next : R.drawable.down, TEXT, 18);
+            expand.setContentDescription(!expanded.contains(c.id) ? "Развернуть" : "Свернуть");
             ui.pad(expand, 12, 12);
             expand.setOnClickListener(v -> {
-                if (!collapsed.remove(c.id)) collapsed.add(c.id);
+                if (!expanded.remove(c.id)) expanded.add(c.id);
+                else parents.remove(c.id);
                 rebuild();
             });
             view.addView(expand, ui.dp(42), ui.dp(46));

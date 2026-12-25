@@ -8,7 +8,7 @@ final class SoundSettings {
     final String output;
 
     SoundSettings(SharedPreferences p) {
-        mode = p.getInt("mode", VoiceGate.PTT);
+        mode = p.getInt("mode", VoiceGate.VOICE);
         threshold = p.getInt("threshold", -40);
         gain = p.getInt("gain", 100);
         volume = p.getInt("volume", 90);
