@@ -2,7 +2,6 @@ package dev.teamvoice;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -302,7 +301,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
 
     private void delete(ServerBook.Profile profile) {
         if (profile == null || loading) return;
-        new AlertDialog.Builder(this).setTitle("Удалить сервер?")
+        ui.alert().setTitle("Удалить сервер?")
                 .setMessage(profile.label() + ", пароли и локальная история чатов будут удалены с устройства.")
                 .setPositiveButton("Удалить", (d,w) -> save(null, false))
                 .setNegativeButton("Отмена", null).show();
@@ -396,7 +395,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void showIdentity() {
-        new AlertDialog.Builder(this).setTitle("Идентификатор TeamSpeak")
+        ui.alert().setTitle("Идентификатор TeamSpeak")
                 .setMessage(service.identityLabel + "\n\nЭтот идентификатор используется для всех серверов. Можно импортировать свой файл .ini из TeamSpeak. " +
                         "Текущий локальный идентификатор будет заменён. Храните исходный файл в тайне.")
                 .setNeutralButton("Вставить вручную", (d, w) -> pasteIdentity())

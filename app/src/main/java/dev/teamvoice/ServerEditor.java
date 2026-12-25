@@ -1,6 +1,5 @@
 package dev.teamvoice;
 
-import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -194,7 +193,7 @@ final class ServerEditor {
     private void channels() {
         String[] names = book.paths(endpoint());
         if (names.length == 0) {
-            new AlertDialog.Builder(ui.activity).setTitle("Исходный канал")
+            ui.alert().setTitle("Исходный канал")
                     .setMessage("Введите путь, например Игры/Команда, или номер в формате /12. После первого подключения здесь появится список каналов.")
                     .setPositiveButton("Понятно", null).show();
             return;
@@ -202,7 +201,7 @@ final class ServerEditor {
         String[] labels = new String[names.length + 1];
         labels[0] = "По умолчанию";
         System.arraycopy(names, 0, labels, 1, names.length);
-        new AlertDialog.Builder(ui.activity).setTitle("Исходный канал")
+        ui.alert().setTitle("Исходный канал")
                 .setItems(labels, (d,i) -> channel.setText(i == 0 ? "" : labels[i])).show();
     }
 
@@ -257,7 +256,7 @@ final class ServerEditor {
         p.prompt = !login.server.remember && !login.server.password.isEmpty();
         p.promptRoom = !login.channel.remember && !login.channel.password.isEmpty();
         if (p.auto && (p.prompt || p.promptRoom)) {
-            new AlertDialog.Builder(ui.activity).setTitle("Автоподключение")
+            ui.alert().setTitle("Автоподключение")
                     .setMessage("Для автоматического входа отметьте сохранение введённых паролей или отключите автоподключение.")
                     .setPositiveButton("Понятно", null).show();
             return;

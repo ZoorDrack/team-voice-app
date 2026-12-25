@@ -41,7 +41,7 @@ final class HistoryDialog {
         scroll.addView(page);
         scroll.setFocusableInTouchMode(true);
         scroll.requestFocus();
-        AlertDialog dialog = new AlertDialog.Builder(ui.activity).setTitle("История чата").setView(scroll)
+        AlertDialog dialog = ui.alert().setTitle("История чата").setView(scroll)
                 .setPositiveButton("Применить", null).setNegativeButton("Отмена", null).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String uid = bot.getText().toString().trim();

@@ -378,7 +378,7 @@ final class ChannelPanel {
     private void editBanner(String scope, String name) {
         LinearLayout choices = ui.line(true);
         ui.pad(choices, 18, 10);
-        AlertDialog dialog = new AlertDialog.Builder(ui.activity).setTitle(name)
+        AlertDialog dialog = ui.alert().setTitle(name)
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Сбросить фон", (d, w) -> {
                     ui.artwork.reset(scope);
@@ -456,7 +456,7 @@ final class ChannelPanel {
         ui.gap(body, 16);
         var scroll = new android.widget.ScrollView(ui.activity);
         scroll.addView(body);
-        var dialog = new AlertDialog.Builder(ui.activity).setTitle(peer.name).setView(scroll)
+        var dialog = ui.alert().setTitle(peer.name).setView(scroll)
                 .setPositiveButton("Готово", null).create();
         for (String action : new String[]{"Шепнуть", "Толкнуть", "Личное сообщение"}) {
             ui.add(body, ui.button(action, TILE, TEXT, v -> {

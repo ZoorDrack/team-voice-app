@@ -107,6 +107,7 @@ public class ScreenTest {
             render(root, "empty");
             await(() -> find(root, session.identityLabel) != null);
             find(root, session.identityLabel).performClick();
+            renderDialog(ShadowAlertDialog.getLatestAlertDialog(), "identityOptions");
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             var paste = ShadowAlertDialog.getLatestAlertDialog();
@@ -154,6 +155,7 @@ public class ScreenTest {
             assertNull(find(root, "Лобби"));
             find(root, "Настройки звука").performClick();
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+            renderDialog(ShadowAlertDialog.getLatestAlertDialog(), "soundOptions");
             ShadowAlertDialog.getLatestAlertDialog().dismiss();
             session.status = "Подключение…";
             org.robolectric.util.ReflectionHelpers.setField(session, "handle", 7L);
@@ -265,10 +267,11 @@ public class ScreenTest {
             assertEquals(100, levels.effective("other:db-20"));
             mutePeer.performClick();
             assertEquals(65, levels.effective("test:db-20"));
-            render((View) mutePeer.getParent(), "volumes", 650, 797);
+            renderDialog(volumeDialog, "volumes");
             find(participant, "Сбросить до 100%").performClick();
             assertEquals(0, levels.levels().length());
             volumeDialog.dismiss();
+            render(panel.body, "volumeClosed");
             int heightWithButton = tree.getHeight();
             View talk = find(panel.body, "Удерживайте, чтобы говорить");
             assertTrue(talk.isShown());
@@ -295,7 +298,7 @@ public class ScreenTest {
             EditText reason = (EditText) find(page, "Причина отсутствия");
             assertEquals(View.VISIBLE, reason.getVisibility());
             reason.setText("На обеде");
-            render((View)reason.getParent(), "profile", 660, 600);
+            renderDialog(profileDialog, "profile");
             profileDialog.dismiss();
             prefs.edit().putInt("mode", VoiceGate.OPEN).apply();
             session.sound = new SoundSettings(prefs);
@@ -531,6 +534,14 @@ public class ScreenTest {
             }
         }
         return null;
+    }
+
+    private static void renderDialog(android.app.AlertDialog dialog, String name) throws Exception {
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        View view = dialog.getWindow().getDecorView();
+        view.measure(View.MeasureSpec.makeMeasureSpec(710, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1370, View.MeasureSpec.AT_MOST));
+        render(view, name, 710, view.getMeasuredHeight());
     }
 
     private static void render(View view, String name) throws Exception {

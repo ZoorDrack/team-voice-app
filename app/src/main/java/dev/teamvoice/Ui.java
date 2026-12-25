@@ -158,10 +158,81 @@ final class Ui {
         return input;
     }
 
+    AlertDialog.Builder alert() {
+        return new AlertDialog.Builder(activity, R.style.TeamVoiceDialog) {
+            @Override public AlertDialog.Builder setTitle(CharSequence caption) {
+                TextView heading = text(caption.toString(), 20, TEXT, true);
+                heading.setMaxLines(2);
+                heading.setEllipsize(TextUtils.TruncateAt.END);
+                heading.setPadding(dp(20), dp(20), dp(20), dp(6));
+                return setCustomTitle(heading);
+            }
+
+            @Override public AlertDialog create() {
+                AlertDialog dialog = super.create();
+                dialog.setOnShowListener(d -> style(dialog));
+                return dialog;
+            }
+        };
+    }
+
+    private void style(AlertDialog dialog) {
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) {
+            message.setTextColor(SUB);
+            message.setTextSize(15);
+            message.setLineSpacing(dp(2), 1f);
+        }
+        var choices = dialog.getListView();
+        if (choices != null) {
+            choices.setDivider(null);
+            choices.setSelector(touch(0x3035425b, 12));
+            pad(choices, 8, 8);
+        }
+        for (int id : new int[]{AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE}) {
+            var button = dialog.getButton(id);
+            if (button == null || button.getVisibility() != View.VISIBLE) continue;
+            boolean primary = id == AlertDialog.BUTTON_POSITIVE;
+            boolean destructive = "Удалить".contentEquals(button.getText());
+            button.setAllCaps(false);
+            button.setTextSize(14);
+            button.setSingleLine(false);
+            button.setMaxLines(2);
+            button.setElevation(0f);
+            button.setStateListAnimator(null);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setMinHeight(dp(46));
+            button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
+                    new int[]{SUB, destructive ? RED : primary ? TEXT : ACCENT}));
+            button.setBackground(touch(destructive ? 0xff532e40 : primary ? BLUE : PANEL, 15));
+            pad(button, 14, 8);
+            if (button.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams lp) {
+                lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                button.setLayoutParams(lp);
+            }
+        }
+        // Three actions on the import prompt need a separate line on small phones.
+        var neutral = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (neutral != null && neutral.getVisibility() == View.VISIBLE &&
+                neutral.getParent() instanceof LinearLayout bar) {
+            bar.setOrientation(LinearLayout.VERTICAL);
+            for (int i = 0; i < bar.getChildCount(); i++) {
+                View item = bar.getChildAt(i);
+                if (item instanceof android.widget.Button) {
+                    var lp = (LinearLayout.LayoutParams) item.getLayoutParams();
+                    lp.width = MATCH_PARENT;
+                    lp.weight = 0;
+                    item.setLayoutParams(lp);
+                } else item.setVisibility(View.GONE);
+            }
+        }
+    }
+
     AlertDialog dialog(String title, View body, Runnable accept, String ok) {
         ScrollView scroll = new ScrollView(activity);
         scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(title).setView(scroll)
+        AlertDialog dialog = alert().setTitle(title).setView(scroll)
                 .setPositiveButton(ok, (d, which) -> accept.run())
                 .setNegativeButton("Отмена", null).create();
         dialog.show();

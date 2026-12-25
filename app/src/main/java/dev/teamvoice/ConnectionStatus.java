@@ -53,7 +53,7 @@ final class ConnectionStatus {
         if (dialog != null) return;
         android.widget.ScrollView scroll = new android.widget.ScrollView(ui.activity);
         scroll.addView(build(ui));
-        dialog = new AlertDialog.Builder(ui.activity).setView(scroll)
+        dialog = ui.alert().setView(scroll)
                 .setPositiveButton("Закрыть", null).create();
         dialog.setOnDismissListener(d -> {
             dialog = null;
@@ -66,13 +66,13 @@ final class ConnectionStatus {
     LinearLayout build(Ui ui) {
         LinearLayout body = ui.line(true);
         ui.pad(body, 14, 14);
-        body.setBackgroundColor(PANEL);
+
         ui.add(body, ui.text("Статус подключения", 19, TEXT, true), 36);
         String[] names = {"↓   Входящие потери", "↑   Исходящие потери", "↔   Пинг", "◷   Время простоя"};
         for (int i = 0; i < names.length; i++) {
             ui.gap(body, 8);
             LinearLayout container = ui.line(true);
-            container.setBackground(ui.box(BG, 10, 0));
+            container.setBackground(ui.box(PANEL, 12, 0));
             LinearLayout row = ui.line(false);
             ui.pad(row, 10, 9);
             ui.fill(row, ui.text(names[i], 13, SUB, false));

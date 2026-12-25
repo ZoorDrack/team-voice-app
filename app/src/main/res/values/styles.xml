@@ -3,6 +3,7 @@
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">@color/background</item>
+        <item name="android:alertDialogTheme">@style/TeamVoiceDialog</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/background</item>
         <item name="android:colorAccent">#65B5FF</item>
@@ -11,5 +12,18 @@
         <item name="android:colorBackground">@color/background</item>
         <item name="android:colorControlActivated">#65B5FF</item>
         <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="TeamVoiceDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@drawable/dialog_surface</item>
+        <item name="android:windowMinWidthMajor">68%</item>
+        <item name="android:windowMinWidthMinor">94%</item>
+        <item name="android:backgroundDimAmount">0.64</item>
+        <item name="android:colorAccent">#66BAFF</item>
+        <item name="android:colorControlActivated">#66BAFF</item>
+        <item name="android:colorBackground">@color/background</item>
+        <item name="android:textColorPrimary">#F5F8FF</item>
+        <item name="android:textColorSecondary">#B9C7DF</item>
+        <item name="android:colorButtonNormal">#35425B</item>
     </style>
 </resources>
