@@ -203,6 +203,11 @@ final class Ui {
             button.setMinWidth(0);
             button.setMinimumWidth(0);
             button.setMinHeight(dp(46));
+            button.setMinimumHeight(dp(46));
+            if (button.getParent() instanceof LinearLayout bar) {
+                bar.setBaselineAligned(false);
+                bar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            }
             button.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
                     new int[]{SUB, destructive ? RED : primary ? TEXT : ACCENT}));
             button.setBackground(touch(destructive ? 0xff532e40 : primary ? BLUE : PANEL, 15));

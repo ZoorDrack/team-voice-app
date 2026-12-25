@@ -51,7 +51,8 @@ final class AudioDevices extends AudioDeviceCallback {
     }
 
     private static boolean bluetooth(AudioDeviceInfo d) {
-        return d != null && (d.getType() == TYPE_BLUETOOTH_SCO || d.getType() == TYPE_BLE_HEADSET);
+        return d != null && (d.getType() == TYPE_BLUETOOTH_SCO
+                || Build.VERSION.SDK_INT >= 31 && d.getType() == TYPE_BLE_HEADSET);
     }
 
     static String key(AudioDeviceInfo d) {

@@ -37,18 +37,18 @@ final class SessionEvents {
             if (peer.id == previous.me) continue;
             Rooms.Peer now = current.peers.get(peer.id);
             if (!same(peer, now)) {
-                if (members) changes.add(new Change(peer.name + " отключился от сервера", false));
+                if (members) changes.add(new Change("Выход с сервера · " + peer.name, false));
             } else if (room && peer.channel == current.room && now.channel != current.room) {
-                changes.add(new Change(peer.name + " вышел из вашей комнаты", false));
+                changes.add(new Change("Выход из вашей комнаты · " + peer.name, false));
             }
         }
         for (Rooms.Peer peer : current.peers.values()) {
             if (peer.id == current.me) continue;
             Rooms.Peer before = previous.peers.get(peer.id);
             if (!same(before, peer)) {
-                if (members) changes.add(new Change(peer.name + " подключился к серверу", true));
+                if (members) changes.add(new Change("Вход на сервер · " + peer.name, true));
             } else if (room && peer.channel == current.room && before.channel != current.room) {
-                changes.add(new Change(peer.name + " вошёл в вашу комнату", true));
+                changes.add(new Change("Вход в вашу комнату · " + peer.name, true));
             }
         }
         if (changes.isEmpty()) return null;
