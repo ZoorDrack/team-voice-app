@@ -24,6 +24,7 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
 final class Ui {
     static final int BG = 0xff2b3449, PANEL = 0xff192135, TILE = 0xff35425b;
+    static final int NAV_SHADE = 0xaf1b2638;
     static final int LINE = 0xff455371, TEXT = 0xfff5f8ff, SUB = 0xffb9c7df;
     static final int ACCENT = 0xff66baff, BLUE = 0xff136be3, ACTIVE = 0xff173e68;
     static final int RED = 0xffff8e96, AMBER = 0xffffc375;

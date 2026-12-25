@@ -92,6 +92,35 @@ public class ScreenTest {
         assertThrows(IllegalArgumentException.class, () -> IdentityStore.parseExport(""));
     }
 
+    @Test @Config(sdk = 29)
+    public void transparentNavigationOnAndroidTenKeepsKeyboardSpace() {
+        var app = org.robolectric.RuntimeEnvironment.getApplication();
+        var session = new VoiceService();
+        org.robolectric.Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+                new android.content.ComponentName(app, VoiceService.class), session.onBind(null));
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            var window = activity.getWindow();
+            assertEquals(android.graphics.Color.TRANSPARENT, window.getNavigationBarColor());
+            assertEquals(android.graphics.Color.TRANSPARENT, window.getNavigationBarDividerColor());
+            assertFalse(window.isNavigationBarContrastEnforced());
+            int flags = window.getDecorView().getSystemUiVisibility();
+            assertTrue((flags & View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION) != 0);
+            assertEquals(0, flags & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+            android.view.ViewGroup root = activity.findViewById(android.R.id.content);
+            var appRoot = (android.view.ViewGroup) root.getChildAt(0);
+            var bars = android.graphics.Insets.of(0, 40, 0, 96);
+            var builder = new android.view.WindowInsets.Builder().setStableInsets(bars);
+            appRoot.dispatchApplyWindowInsets(builder.setSystemWindowInsets(bars).build());
+            assertEquals(0, appRoot.getPaddingBottom());
+            assertEquals(96, appRoot.getChildAt(0).getPaddingBottom());
+            appRoot.dispatchApplyWindowInsets(builder.setSystemWindowInsets(
+                    android.graphics.Insets.of(0, 40, 0, 640)).build());
+            assertEquals(640, appRoot.getPaddingBottom());
+            assertEquals(0, appRoot.getChildAt(0).getPaddingBottom());
+        }
+    }
+
     @Test public void loginAndSoundSettings() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
         VoiceService session = new VoiceService();
@@ -104,6 +133,9 @@ public class ScreenTest {
             MainActivity activity = controller.get();
             View root = activity.findViewById(android.R.id.content);
             assertNotNull(find(root, "Мои серверы"));
+            assertEquals(android.graphics.Color.TRANSPARENT, activity.getWindow().getNavigationBarColor());
+            assertEquals(android.graphics.Color.TRANSPARENT, activity.getWindow().getNavigationBarDividerColor());
+            assertFalse(activity.getWindow().isNavigationBarContrastEnforced());
             render(root, "empty");
             await(() -> find(root, session.identityLabel) != null);
             find(root, session.identityLabel).performClick();
@@ -134,6 +166,25 @@ public class ScreenTest {
             find(root, "Подключаться при запуске").performClick();
             await(() -> find(root, "Сохранить").isEnabled());
             render(root, "editor");
+            var editorRoot = (android.view.ViewGroup) ((android.view.ViewGroup) root).getChildAt(0);
+            var editorScroll = (android.widget.ScrollView) editorRoot.getChildAt(0);
+            var nav = new android.view.WindowInsets.Builder()
+                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0,0,0,96))
+                    .setVisible(android.view.WindowInsets.Type.ime(), false).build();
+            editorRoot.dispatchApplyWindowInsets(nav);
+            render(editorRoot, "navEditor", 780, 1120);
+            assertEquals(0, editorRoot.getPaddingBottom());
+            assertEquals(96, editorScroll.getPaddingBottom());
+            assertFalse(editorScroll.getClipToPadding());
+            editorScroll.scrollTo(0, editorScroll.getChildAt(0).getHeight());
+            Bitmap bottom = render(editorRoot, "navEditorEnd", 780, 1120);
+            // The navigation tint must stay on the bottom edge after scrolling.
+            assertEquals(Ui.BG, bottom.getPixel(8, 560));
+            assertNotEquals(Ui.BG, bottom.getPixel(8, 1080));
+            View join = find(editorRoot, "Сохранить и войти");
+            int joinBottom = screenTop(join) - screenTop(editorRoot) + join.getHeight();
+            assertTrue("Scrolled " + editorScroll.getScrollY() + ", button ends at " + joinBottom,
+                    joinBottom <= 1120 - 96 && joinBottom > join.getHeight());
             find(root, "Сохранить").performClick();
             await(() -> find(root, "Мои серверы") != null);
             var book = new ServerBook(activity.getSharedPreferences("voice", 0));
@@ -183,19 +234,22 @@ public class ScreenTest {
             find(root, "Комната").performClick();
             var appRoot = ((android.view.ViewGroup) root).getChildAt(0);
             View dock = find(root, "Управление голосом");
-            var bars = new android.view.WindowInsets.Builder()
-                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0,0,0,96))
-                    .setVisible(android.view.WindowInsets.Type.ime(), false);
-            appRoot.dispatchApplyWindowInsets(bars.build());
+            appRoot.dispatchApplyWindowInsets(nav);
             render(appRoot, "navChat");
             assertEquals(0, appRoot.getPaddingBottom());
             assertEquals(96 + 16, appRoot.getHeight() - (screenTop(dock) - screenTop(appRoot) + dock.getHeight()));
-            appRoot.dispatchApplyWindowInsets(bars.setVisible(android.view.WindowInsets.Type.ime(), true)
+            appRoot.dispatchApplyWindowInsets(new android.view.WindowInsets.Builder(nav).setVisible(android.view.WindowInsets.Type.ime(), true)
                     .setInsets(android.view.WindowInsets.Type.ime(), android.graphics.Insets.of(0,0,0,640)).build());
             render(appRoot, "imeChat");
             assertEquals(640, appRoot.getPaddingBottom());
             assertEquals(640 + 16, appRoot.getHeight() - (screenTop(dock) - screenTop(appRoot) + dock.getHeight()));
             assertTrue(screenTop(find(root, "Сообщение в комнату")) < screenTop(dock));
+            appRoot.dispatchApplyWindowInsets(new android.view.WindowInsets.Builder(nav)
+                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0,0,0,48))
+                    .build());
+            render(appRoot, "gestureChat");
+            assertEquals(0, appRoot.getPaddingBottom());
+            assertEquals(48 + 16, appRoot.getHeight() - (screenTop(dock) - screenTop(appRoot) + dock.getHeight()));
             org.robolectric.util.ReflectionHelpers.setField(session, "handle", 0L);
         }
     }
@@ -427,7 +481,22 @@ public class ScreenTest {
             activity.setContentView(panel.body);
             panel.refresh();
             panel.navigationInset(96);
-            render(panel.body, "dock");
+            Bitmap image = render(panel.body, "dock", 780, 1580);
+            // The navigation buttons are drawn by SystemUI. Check the actual list behind them.
+            View behind = find(panel.body, "Эскадрилья");
+            int top = screenTop(behind) - screenTop(panel.body);
+            assertTrue(top + behind.getHeight() / 2 >= image.getHeight() - 96);
+            int brightest = 0, darkest = 255;
+            for (int y = image.getHeight() - 76; y < image.getHeight() - 20; y++) {
+                for (int x = 56; x < 280; x++) {
+                    int green = android.graphics.Color.green(image.getPixel(x, y));
+                    brightest = Math.max(brightest, green);
+                    darkest = Math.min(darkest, green);
+                }
+            }
+            assertTrue("A dimmed row must show through under the system buttons: " + (brightest - darkest),
+                    brightest - darkest >= 32);
+            assertTrue("System buttons need a dark backdrop", brightest < 145);
             View dock = find(panel.body, "Управление голосом");
             assertEquals(96 + 16, panel.body.getHeight() - (screenTop(dock) - screenTop(panel.body) + dock.getHeight()));
             var tree = (ListView) ((DockLayout) panel.body.getChildAt(2)).getChildAt(0);
@@ -628,7 +697,7 @@ public class ScreenTest {
         assertTrue(check.getAsBoolean());
     }
 
-    private static void render(View view, String name, int w, int h) throws Exception {
+    private static Bitmap render(View view, String name, int w, int h) throws Exception {
         view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, w, h);
@@ -639,5 +708,6 @@ public class ScreenTest {
         if (folder != null) try (var stream = new FileOutputStream(folder + name + ".png")) {
             image.compress(Bitmap.CompressFormat.PNG, 100, stream);
         }
+        return image;
     }
 }

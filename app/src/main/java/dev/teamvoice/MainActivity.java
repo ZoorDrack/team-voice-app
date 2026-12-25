@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -57,27 +59,68 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         prefs = getSharedPreferences("voice", MODE_PRIVATE);
         root = ui.line(true);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setForegroundGravity(Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
         root.setBackgroundColor(BG);
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            getWindow().setNavigationBarContrastEnforced(false);
-            getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
-            root.setOnApplyWindowInsetsListener((view, insets) -> {
-                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                boolean underNav = panel != null && root.getChildAt(0) == panel.body
-                        && !insets.isVisible(WindowInsets.Type.ime());
-                if (panel != null) panel.navigationInset(underNav ? safe.bottom : 0);
-                view.setPadding(safe.left, safe.top, safe.right, underNav ? 0 : safe.bottom);
-                return insets;
-            });
-        }
         setContentView(root);
+        // Installing the decor reads navigation contrast from the theme, overwriting earlier calls.
+        configureSystemBars();
         book = new ServerBook(prefs);
         secrets = new PasswordStore(this);
         launch = state == null && !getIntent().hasExtra(CallAlerts.SESSION);
         refresh();
         bindService(new Intent(this, VoiceService.class), binding, Context.BIND_AUTO_CREATE);
+    }
+
+    private void configureSystemBars() {
+        var window = getWindow();
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 28) window.setNavigationBarDividerColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) window.setNavigationBarContrastEnforced(false);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+        } else {
+            // Reserve bar space in the content, keeping both system bars visible.
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                var safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                applyInsets(safe.left, safe.top, safe.right, safe.bottom,
+                        insets.isVisible(WindowInsets.Type.ime()));
+            } else {
+                int bottom = insets.getSystemWindowInsetBottom();
+                // Before API 30 adjustResize reports the keyboard in the bottom system inset.
+                applyInsets(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), bottom,
+                        bottom > Math.max(ui.dp(80), insets.getStableInsetBottom()));
+            }
+            return insets;
+        });
+    }
+
+    private void applyInsets(int left, int top, int right, int bottom, boolean keyboard) {
+        View content = root.getChildAt(0);
+        int nav = keyboard ? 0 : bottom;
+        boolean connected = panel != null && content == panel.body;
+        if (connected) panel.navigationInset(nav);
+        if (content instanceof ScrollView scroll) {
+            // Bookmarks and the server editor also scroll behind the buttons.
+            scroll.setClipToPadding(false);
+            if (scroll.getPaddingBottom() != nav) {
+                scroll.setPadding(0, 0, 0, nav);
+                if (nav > 0) {
+                    // The shade belongs to the window. A ScrollView foreground moves with its rows.
+                    var shade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                            new int[]{NAV_SHADE & 0x00ffffff, NAV_SHADE, NAV_SHADE, NAV_SHADE});
+                    shade.setSize(-1, nav + nav / 2);
+                    root.setForeground(shade);
+                } else root.setForeground(null);
+            }
+        }
+        int padding = connected || content instanceof ScrollView ? bottom - nav : bottom;
+        root.setPadding(left, top, right, padding);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -131,6 +174,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
 
     private void screen(View content) {
         if (root.getChildAt(0) == content) return;
+        root.setForeground(null);
         root.removeAllViews();
         int width = getResources().getConfiguration().screenWidthDp > 600 ? ui.dp(560) : -1;
         root.addView(content, width, -1);

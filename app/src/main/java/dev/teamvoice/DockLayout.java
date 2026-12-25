@@ -28,7 +28,7 @@ final class DockLayout extends FrameLayout {
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final LinearLayout overlay;
     private int inset;
-    private int stripHeight;
+    private int gradientHeight;
     private Bitmap sample;
     private GpuBlur gpu;
     private final android.view.ViewTreeObserver.OnScrollChangedListener onScroll = this::invalidate;
@@ -89,36 +89,42 @@ final class DockLayout extends FrameLayout {
     }
 
     private void backdrop(Canvas canvas, View content, int y, int h) {
-        if (stripHeight != h) {
-            stripHeight = h;
-            tint.setShader(new LinearGradient(0, 0, 0, h, new int[]{
-                    0x002b3449, 0x482b3449, 0xad2b3449, 0xf02b3449, Ui.BG},
-                    new float[]{0f, .22f, .57f, .93f, 1f}, Shader.TileMode.CLAMP));
-            mask.setShader(new LinearGradient(0, 0, 0, Math.min(h, ui.dp(46)),
-                    0x00ffffff, 0xffffffff, Shader.TileMode.CLAMP));
+        // Keep the blur under the island. Below it the actual list should remain
+        // visible through the system navigation buttons, with just a dark tint.
+        int dockHeight = Math.max(1, h - inset);
+        if (gradientHeight != dockHeight) {
+            gradientHeight = dockHeight;
+            tint.setShader(new LinearGradient(0, 0, 0, dockHeight, new int[]{
+                    0x002b3449, 0x482b3449, 0x931c293e, Ui.NAV_SHADE},
+                    new float[]{0f, .22f, .65f, 1f}, Shader.TileMode.CLAMP));
+            float ramp = Math.min(.45f, (float) ui.dp(42) / dockHeight);
+            mask.setShader(new LinearGradient(0, 0, 0, dockHeight,
+                    new int[]{0x00ffffff, 0xffffffff, 0xffffffff, 0x00ffffff},
+                    new float[]{0f, ramp, 1f - ramp * .7f, 1f}, Shader.TileMode.CLAMP));
         }
         int base = canvas.save();
         int w = getWidth();
         canvas.translate(0, y);
         canvas.clipRect(0, 0, w, h);
-        int layer = canvas.saveLayer(0, 0, w, h, null);
+        int layer = canvas.saveLayer(0, 0, w, dockHeight, null);
+        canvas.clipRect(0, 0, w, dockHeight);
         if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
             if (gpu == null) gpu = new GpuBlur();
-            gpu.draw(canvas, content, w, h, y, ui.dp(5));
+            gpu.draw(canvas, content, w, dockHeight, y, ui.dp(5));
         } else {
             // Software and pre-Android 12: downsample just the lower strip, then filter it back up.
             int step = Math.max(2, ui.dp(5));
-            int sw = Math.max(1, w / step), sh = Math.max(1, h / step);
+            int sw = Math.max(1, w / step), sh = Math.max(1, dockHeight / step);
             if (sample == null || sample.getWidth() != sw || sample.getHeight() != sh)
                 sample = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
             sample.eraseColor(Ui.BG);
             Canvas scaled = new Canvas(sample);
-            scaled.scale((float)sw / w, (float)sh / h);
+            scaled.scale((float)sw / w, (float)sh / dockHeight);
             scaled.translate(0, -y);
             content.draw(scaled);
-            canvas.drawBitmap(sample, null, new android.graphics.Rect(0, 0, w, h), filter);
+            canvas.drawBitmap(sample, null, new android.graphics.Rect(0, 0, w, dockHeight), filter);
         }
-        canvas.drawRect(0, 0, w, h, mask);
+        canvas.drawRect(0, 0, w, dockHeight, mask);
         canvas.restoreToCount(layer);
         canvas.drawRect(0, 0, w, h, tint);
         canvas.restoreToCount(base);
