@@ -162,6 +162,102 @@ public class ScreenTest {
         }
     }
 
+    @Test public void chatTabsSendToTheIntendedDestination() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            VoiceService service = new VoiceService();
+            service.rooms = new Rooms(new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":7,"canTalk":true,
+                "channels":[{"id":7,"parent":0,"order":0,"name":"Star Citizen","locked":false,"codec":"OpusVoice"}],
+                "clients":[
+                  {"id":1,"db":10,"channel":7,"name":"Саша","muted":false,"deaf":false,"away":false},
+                  {"id":2,"db":20,"channel":7,"name":"Кирилл","muted":false,"deaf":false,"away":false},
+                  {"id":3,"db":30,"channel":7,"name":"Феликс","muted":false,"deaf":false,"away":false}]}
+                """));
+            service.sound = new SoundSettings(activity.getSharedPreferences("test", 0));
+            service.audio = new AudioEngine(activity, 0, message -> fail(message));
+            service.audio.route = new AudioEngine.Route(0, 7, true, false, false);
+            var log = service.chats;
+            log.receive(0, "Кирилл", "Кто сегодня в игре?");
+            log.receive(7, "Кирилл", "Собираемся на станции?");
+            log.result(log.outgoing(7, "Да, вылетаю через пять минут."), "", false);
+            log.receive(7, "Феликс", "Я на месте. Подожду у ангара.");
+            log.receive(0, "Феликс", "Мы в Star Citizen. Заходи!");
+            log.result(log.outgoing(0, "Я тоже в комнате."), "", false);
+            var panel = new ChannelPanel(new Ui(activity), service, () -> {}, scope -> {});
+            activity.setContentView(panel.body);
+            panel.refresh();
+            render(panel.body, "chatTabs");
+            for (String title : new String[]{"Каналы", "Чат комнаты", "Чат сервера"}) {
+                var button = (android.view.ViewGroup) find(panel.body, title);
+                var label = (TextView) button.getChildAt(0);
+                assertEquals(title, label.getText().toString());
+                assertTrue(title, label.getWidth() > 90 && label.getHeight() >= 32);
+                assertEquals(0, label.getLayout().getEllipsisCount(0));
+                Bitmap caption = Bitmap.createBitmap(label.getWidth(), label.getHeight(), Bitmap.Config.ARGB_8888);
+                label.draw(new Canvas(caption));
+                int pixels = 0;
+                for (int x = 0; x < caption.getWidth(); x++) for (int y = 0; y < caption.getHeight(); y++) {
+                    if (android.graphics.Color.alpha(caption.getPixel(x, y)) > 128) pixels++;
+                }
+                assertTrue(title + " must be visible", pixels > 50);
+            }
+            find(panel.body, "Чат комнаты").performClick();
+            render(panel.body, "roomChat");
+            assertTrue(find(panel.body, "Собираемся на станции?").getWidth() > 200);
+            assertNull(find(panel.body, "Кто сегодня в игре?"));
+            assertNotNull(find(panel.body, "Удерживайте, чтобы говорить"));
+            assertEquals(0, log.conversation(7).unread);
+            assertEquals(2, log.conversation(0).unread);
+            EditText field = (EditText) find(panel.body, "Сообщение в комнату");
+            render(panel.body, "smallChat", 640, 860);
+            assertTrue(field.getHeight() >= 96);
+            field.setText("Привет");
+            find(panel.body, "Чат сервера").performClick();
+            render(panel.body, "serverChat");
+            assertNotNull(find(panel.body, "Кто сегодня в игре?"));
+            assertNull(find(panel.body, "Собираемся на станции?"));
+            assertEquals("", field.getText().toString());
+            assertEquals(0, log.conversation(0).unread);
+            find(panel.body, "Чат комнаты").performClick();
+            assertEquals("Привет", field.getText().toString());
+            assertTrue(panel.closeChat());
+            assertFalse(panel.closeChat());
+
+            var chat = new ChatPanel(new Ui(activity), log, (channel, text) -> {
+                long serial = log.outgoing(channel, text);
+                log.result(serial, channel == 0 ? "Нет прав" : "", false);
+                return true;
+            }, shown -> {});
+            chat.bind(service.rooms);
+            find(chat.tabs, "Чат комнаты").performClick();
+            find(chat.body, "Отправить").performClick();
+            assertEquals("Привет", log.conversation(7).messages.get(3).text);
+            assertEquals("", log.conversation(7).draft);
+            find(chat.tabs, "Чат сервера").performClick();
+            EditText server = (EditText) find(chat.body, "Сообщение серверу");
+            server.setText("Добрый вечер");
+            find(chat.body, "Отправить").performClick();
+            assertTrue(log.conversation(0).messages.get(3).failed());
+            render(chat.body, "failedChat");
+            find(chat.body, "Нет прав · Вернуть текст").performClick();
+            assertEquals("Добрый вечер", server.getText().toString());
+            find(chat.tabs, "Чат комнаты").performClick();
+            server.setText("Только участникам");
+            chat.bind(new Rooms(new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":8,"canTalk":true,"channels":[],"clients":[]}
+                """)));
+            assertFalse(chat.open());
+            assertEquals("Только участникам", log.conversation(7).draft);
+            assertEquals("", log.conversation(8).draft);
+            find(chat.tabs, "Чат сервера").performClick();
+            log.clear();
+            chat.bind(service.rooms);
+            assertFalse(chat.open());
+            assertEquals("", server.getText().toString());
+        }
+    }
+
     private static View find(View root, String... labels) {
         for (String label : labels) {
             if (label.equals(root.getContentDescription()) ||

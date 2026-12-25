@@ -66,6 +66,22 @@ impl Client {
         }
     }
 
+    fn chat(&self, serial: u64, channel: u64, text: &str) -> String {
+        self.0
+            .commands
+            .try_send(Command::Chat {
+                serial,
+                channel,
+                text: text.to_string(),
+            })
+            .unwrap();
+        let reply = self.wait_for(|v| {
+            assert_ne!(v["type"], "chat", "echo inserted as a second message");
+            v["type"] == "chatResult" && v["serial"] == serial
+        });
+        reply["error"].as_str().unwrap().into()
+    }
+
     fn listen(&self, from: u16, whisper: bool) -> f32 {
         let mut output = [0.0; SAMPLES * 2];
         let mut audio = self.0.audio.lock().unwrap();
@@ -203,6 +219,35 @@ fn ts6_loopback() {
                 .iter()
                 .any(|c| c["id"] == channel && c["locked"] == true)
     });
+    if std::env::var_os("TS_TEST_CHAT").is_some() {
+        let local = "Сбор в комнате | /01 🎧";
+        let global = "Сервер · Всем привет!";
+        assert!(sender.chat(1, room, local).is_empty());
+        other.wait_for(|v| {
+            v["type"] == "chat"
+                && v["channel"] == room
+                && v["text"] == local
+                && v["from"] == "TeamVoiceA"
+        });
+        assert_eq!(
+            sender.chat(2, channel, "wrong target"),
+            "Комната изменилась"
+        );
+        let denied = other.chat(3, 0, "denied");
+        println!("Guest server chat result: {denied}");
+        assert_eq!(denied, "Нет прав на отправку в этот чат");
+        let accepted = sender.chat(4, 0, global);
+        assert!(accepted.is_empty(), "Server message failed: {accepted}");
+        listener.wait_for(|v| {
+            if v["type"] == "chat" {
+                assert_eq!(v["text"], global, "Channel message escaped its room");
+                return v["channel"] == 0 && v["from"] == "TeamVoiceA";
+            }
+            false
+        });
+        other.wait_for(|v| v["type"] == "chat" && v["channel"] == 0 && v["text"] == global);
+        println!("Room isolation, stale room rejection and server chat across rooms OK");
+    }
     for pass in ["wrong", "test-room"] {
         sender
             .0

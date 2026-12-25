@@ -32,6 +32,9 @@ final class ChannelPanel {
     private final ImageView mic, sound, cancel;
     private final ProgressBar level;
     private final ListView list;
+    private final ChatPanel chat;
+    private final LinearLayout destinationRow;
+    private final View tabGap;
     private final TreeAdapter adapter = new TreeAdapter();
     private final Set<Long> collapsed = new HashSet<>();
     private Set<Integer> lastSpeakers = new HashSet<>();
@@ -87,6 +90,10 @@ final class ChannelPanel {
         serverCard.addView(edit, ui.dp(44), ui.dp(44));
         serverCard.setOnLongClickListener(v -> { editServer(); return true; });
         ui.add(header, serverCard, 78);
+        tabGap = new View(ui.activity);
+        ui.add(header, tabGap, 10);
+        chat = new ChatPanel(ui, service.chats, service::chat, this::toggleChat);
+        ui.add(header, chat.tabs, 45);
         ui.add(body, header, 0);
         list = new ListView(ui.activity);
         list.setDivider(null);
@@ -94,11 +101,12 @@ final class ChannelPanel {
         ui.pad(list, 12, 0);
         list.setAdapter(adapter);
         ui.fill(body, list);
+        ui.fill(body, chat.body);
 
         LinearLayout dock = ui.line(true);
         dock.setBackgroundColor(PANEL);
         ui.pad(dock, 14, 8);
-        LinearLayout row = ui.line(false);
+        LinearLayout row = destinationRow = ui.line(false);
         destination = ui.oneLine("", 15, TEXT, true);
         ui.fill(row, destination);
         cancel = ui.action(R.drawable.close, "Завершить шёпот", AMBER, v -> service.cancelWhisper());
@@ -142,12 +150,23 @@ final class ChannelPanel {
         ui.add(body, dock, 0);
     }
 
+    boolean closeChat() { return chat.close(); }
+
+    private void toggleChat(boolean open) {
+        service.hold(false);
+        serverCard.setVisibility(open ? View.GONE : View.VISIBLE);
+        tabGap.setVisibility(open ? View.GONE : View.VISIBLE);
+        list.setVisibility(open ? View.GONE : View.VISIBLE);
+        destinationRow.setVisibility(open && service.whisper == null ? View.GONE : View.VISIBLE);
+    }
+
     private boolean pushMode() {
         return service.whisper != null || service.sound.mode == VoiceGate.PTT;
     }
 
     void refresh() {
         Rooms rooms = service.rooms;
+        chat.bind(rooms);
         serverCard.setBackground(ui.artwork.forRoom("header:" + rooms.uid, rooms.banner, false, 13));
         title.setText(rooms.server);
         updateSummary();
@@ -165,6 +184,7 @@ final class ChannelPanel {
         if (moved && currentIndex >= 0) list.setSelection(Math.max(0, currentIndex - 1));
         Rooms.Channel room = rooms.channels.get(currentRoom);
         boolean whisper = service.whisper != null;
+        destinationRow.setVisibility(chat.open() && !whisper ? View.GONE : View.VISIBLE);
         destination.setText(whisper ? "Шёпот  ·  " + service.whisper.name :
                 room == null ? "Вход в канал…" : room.name);
         destination.setTextColor(whisper ? AMBER : TEXT);
@@ -184,6 +204,7 @@ final class ChannelPanel {
     }
 
     void meter() {
+        chat.refresh();
         if (service.rooms != null && revision != service.network.revision) updateSummary();
         AudioEngine engine = service.audio;
         if (engine == null) return;

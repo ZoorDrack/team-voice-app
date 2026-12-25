@@ -65,6 +65,11 @@ pub enum Command {
         db: u64,
         text: String,
     },
+    Chat {
+        serial: u64,
+        channel: u64,
+        text: String,
+    },
     Text {
         id: u16,
         db: u64,
@@ -156,6 +161,24 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
             packet.write_arg("client_output_muted", &u8::from(sound));
             packet
         }
+        Command::Chat { channel, text, .. } => {
+            if text.trim().is_empty() || text.len() > 1024 || text.contains('\0') {
+                return Err("Проверьте текст сообщения (до 1024 байт)".into());
+            }
+            // TS sends channel text to the current room, never to an arbitrary ID.
+            let target = if channel == 0 {
+                MessageTarget::Server
+            } else if book
+                .clients
+                .get(&book.own_client)
+                .is_some_and(|c| c.channel.0 == channel)
+            {
+                MessageTarget::Channel
+            } else {
+                return Err("Комната изменилась".into());
+            };
+            book.send_message(target, &text)
+        }
         Command::Poke { id, db, ref text } | Command::Text { id, db, ref text } => {
             let peer = book
                 .clients
@@ -235,6 +258,16 @@ impl Session {
         Some(ready.remove(i)?.1)
     }
 
+    fn command_result(&self, serial: Option<u64>, error: Option<String>) {
+        if let Some(serial) = serial {
+            self.emit(
+                json!({"type":"chatResult", "serial":serial, "error":error.unwrap_or_default()}),
+            );
+        } else if let Some(text) = error {
+            self.emit(json!({"type":"notice","text":text}));
+        }
+    }
+
     fn emit(&self, value: Value) {
         let mut queue = self.events.lock().unwrap();
         if queue.len() >= 64 {
@@ -288,7 +321,7 @@ impl Session {
         let mut files = futures::stream::FuturesUnordered::new();
         let mut transfer = time::interval(Duration::from_millis(850));
         transfer.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-        let mut requests = std::collections::HashSet::new();
+        let mut requests = std::collections::HashMap::new();
         let mut last_info = None;
         let mut refresh = time::interval(Duration::from_millis(90));
         refresh.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -333,9 +366,15 @@ impl Session {
                         Command::Avatar { key } => downloads.request(key),
                         #[cfg(test)]
                         Command::UploadTestAvatar => { con.upload_file(ChannelId(0), "/avatar", None, crate::loopback::AVATAR.len() as u64, true, false).map_err(describe)?; }
-                        _ => match issue(&mut con, cmd) {
-                            Ok(h) => { requests.insert(h); },
-                            Err(error) => self.emit(json!({"type":"notice","text":error})),
+                        _ => {
+                            let token = match &cmd {
+                                Command::Chat { serial, .. } => Some(*serial),
+                                _ => None,
+                            };
+                            match issue(&mut con, cmd) {
+                                Ok(h) => { requests.insert(h, token); },
+                                Err(error) => self.command_result(token, Some(error)),
+                            }
                         }
                     }
                 }
@@ -350,8 +389,27 @@ impl Session {
                         }
                         for event in events {
                             if let Event::Message { target, invoker, message } = event {
-                                self.emit(json!({"type":"message","from":invoker.name,
-                                    "poke":matches!(target, MessageTarget::Poke(_)), "text":message}));
+                                match target {
+                                    MessageTarget::Server | MessageTarget::Channel => {
+                                        let book = con.get_state().map_err(describe)?;
+                                        // Our pending bubble is resolved by the command result.
+                                        if invoker.id == book.own_client { continue; }
+                                        let channel = match target {
+                                            MessageTarget::Server => 0,
+                                            _ => {
+                                                let Some(own) = book.clients.get(&book.own_client) else { continue };
+                                                if own.channel.0 == 0 { continue; }
+                                                own.channel.0
+                                            }
+                                        };
+                                        self.emit(json!({"type":"chat","channel":channel, "from":invoker.name,
+                                            "text":message}));
+                                    }
+                                    MessageTarget::Client(_) | MessageTarget::Poke(_) => {
+                                        self.emit(json!({"type":"message","from":invoker.name,
+                                            "poke":matches!(target, MessageTarget::Poke(_)), "text":message}));
+                                    }
+                                }
                             }
                         }
                     }
@@ -399,12 +457,17 @@ impl Session {
                         dirty = false;
                         self.emit(json!({"type":"retry"}));
                     }
-                    StreamItem::MessageResult(h, Ok(())) => { requests.remove(&h); }
-                    StreamItem::MessageResult(h, Err(error)) if requests.remove(&h) => {
-                        let text = if error.error == TsError::ChannelInvalidPassword {
-                            "Неверный пароль канала".to_string()
-                        } else { error.to_string() };
-                        self.emit(json!({"type":"notice","text":text}));
+                    StreamItem::MessageResult(h, result) => {
+                        if let Some(token) = requests.remove(&h) {
+                            let error = result.err().map(|error| match error.error {
+                                TsError::ChannelInvalidPassword => "Неверный пароль канала".to_string(),
+                                TsError::PermissionsClientInsufficient if token.is_some() =>
+                                    "Нет прав на отправку в этот чат".to_string(),
+                                TsError::ClientIsFlooding => "Слишком частые запросы. Повторите позже".to_string(),
+                                _ => error.to_string(),
+                            });
+                            self.command_result(token, error);
+                        }
                     }
                     StreamItem::AudioChange(_) => dirty = true,
                     StreamItem::IdentityLevelIncreasing(level) =>

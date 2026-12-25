@@ -272,6 +272,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     @Override public void onBackPressed() {
+        if (panel != null && panel.closeChat()) return;
         if (editor != null) homeScreen();
         else super.onBackPressed();
     }

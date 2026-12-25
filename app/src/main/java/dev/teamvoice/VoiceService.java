@@ -67,6 +67,7 @@ public final class VoiceService extends Service {
     Rooms rooms;
     Rooms.Peer whisper;
     AudioEngine audio;
+    final ChatLog chats = new ChatLog();
     final ConnectionStatus network = new ConnectionStatus();
     final Set<Integer> speakers = new HashSet<>();
 
@@ -278,6 +279,7 @@ public final class VoiceService extends Service {
                 break;
             case "retry":
                 if (rooms != null) Artwork.cancelAvatars(rooms.uid);
+                chats.clear();
                 network.reset();
                 pendingRoom = null;
                 if (whisper != null) cancelWhisper();
@@ -309,6 +311,12 @@ public final class VoiceService extends Service {
                     try { identities.save(value); }
                     catch (Exception e) { main.post(() -> notice("Не удалось сохранить новый уровень")); }
                 });
+                break;
+            case "chat":
+                chats.receive(event.getLong("channel"), event.getString("from"), event.getString("text"));
+                break;
+            case "chatResult":
+                chats.result(event.getLong("serial"), event.getString("error"), false);
                 break;
             case "message":
                 notice((event.getBoolean("poke") ? "Вас толкнул " : "") +
@@ -353,6 +361,19 @@ public final class VoiceService extends Service {
     boolean requestAvatar(String name) {
         return active() && rooms != null &&
                 Bridge.command(handle, json("action", "avatar", "key", name).toString());
+    }
+
+    boolean chat(long channel, String text) {
+        if (rooms == null || !active() || (channel != ChatLog.SERVER && rooms.room != channel)
+                || ChatLog.validate(text) != null) return false;
+        long serial = chats.outgoing(channel, text);
+        if (!Bridge.command(handle, json("action", "chat", "serial", serial, "channel", channel,
+                "text", text).toString())) {
+            chats.result(serial, "Команда не отправлена", false);
+        } else {
+            main.postDelayed(() -> chats.result(serial, "Сервер не подтвердил отправку", true), 15000);
+        }
+        return true;
     }
 
     void message(Rooms.Peer peer, boolean poke, String text) {
@@ -419,6 +440,7 @@ public final class VoiceService extends Service {
         }
         if (active()) Bridge.close(handle);
         if (rooms != null) Artwork.cancelAvatars(rooms.uid);
+        chats.clear();
         network.reset();
         profile = null;
         pendingServer = pendingRoom = pendingStart = null;

@@ -2,4 +2,6 @@
     <string name="online">В сети\u0020\u0020 ·\u0020\u0020 %1$d чел.</string>
     <string name="setting_value">%1$s\u0020\u0020 %2$d%3$s</string>
     <string name="identity">Идентификатор  ·  %1$s</string>
+    <string name="chat_new">↓ %1$d</string>
+    <string name="chat_error">%1$s · Вернуть текст</string>
 </resources>
