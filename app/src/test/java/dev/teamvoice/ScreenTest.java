@@ -126,6 +126,21 @@ public class ScreenTest {
             ListView tree = (ListView) panel.body.getChildAt(2);
             assertEquals(9, tree.getCount());
             assertNotNull(find(tree, "Отошёл · На обеде"));
+            int heightWithButton = tree.getHeight();
+            View talk = find(panel.body, "Удерживайте, чтобы говорить");
+            assertTrue(talk.isShown());
+            View exit = find(panel.body, "Отключиться");
+            assertSame(panel.body.getChildAt(0), exit.getParent());
+            assertTrue(exit.isClickable());
+            var prefs = activity.getSharedPreferences("test", 0);
+            prefs.edit().putInt("mode", VoiceGate.VOICE).apply();
+            session.sound = new SoundSettings(prefs);
+            panel.refresh();
+            render(panel.body, "voiceChannels");
+            assertEquals(View.GONE, talk.getVisibility());
+            assertTrue(tree.getHeight() >= heightWithButton + talk.getHeight());
+            assertTrue(find(panel.body, "Уровень микрофона").isShown());
+            assertTrue(exit.isShown());
             find(panel.body, "Статус подключения").performClick();
             var dialogStats = ShadowAlertDialog.getLatestAlertDialog();
             View status = dialogStats.getWindow().getDecorView();
@@ -159,6 +174,22 @@ public class ScreenTest {
             session.whisperTo(session.rooms.peers.get(2));
             panel.refresh();
             assertNotNull(find(panel.body, "Шёпот  ·  Кирилл"));
+            assertTrue(find(panel.body, "Удерживайте для шёпота").isShown());
+            session.whisper = null;
+            session.muted = true;
+            panel.refresh();
+            assertEquals(View.GONE, talk.getVisibility());
+            assertTrue(find(panel.body, "Включить микрофон").isShown());
+            session.muted = false;
+            session.rooms = new Rooms(new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":1,"canTalk":false,
+                 "channels":[{"id":1,"parent":0,"order":0,"name":"Лобби","locked":false,"codec":"OpusVoice"}],
+                 "clients":[]}
+                """));
+            panel.refresh();
+            find(panel.body, "Чат комнаты").performClick();
+            assertTrue(find(panel.body, "Нет права говорить  ·  Лобби").isShown());
+            assertEquals(View.GONE, talk.getVisibility());
         }
     }
 
@@ -206,12 +237,25 @@ public class ScreenTest {
             render(panel.body, "roomChat");
             assertTrue(find(panel.body, "Собираемся на станции?").getWidth() > 200);
             assertNull(find(panel.body, "Кто сегодня в игре?"));
-            assertNotNull(find(panel.body, "Удерживайте, чтобы говорить"));
+            View talk = find(panel.body, "Удерживайте, чтобы говорить");
+            assertTrue(talk.isShown());
+            var prefs = activity.getSharedPreferences("test", 0);
+            prefs.edit().putInt("mode", VoiceGate.VOICE).apply();
+            service.sound = new SoundSettings(prefs);
+            panel.refresh();
+            render(panel.body, "voiceChat");
+            assertEquals(View.GONE, talk.getVisibility());
+            assertTrue(find(panel.body, "Отключиться").isShown());
             assertEquals(0, log.conversation(7).unread);
             assertEquals(2, log.conversation(0).unread);
             EditText field = (EditText) find(panel.body, "Сообщение в комнату");
             render(panel.body, "smallChat", 640, 860);
             assertTrue(field.getHeight() >= 96);
+            assertTrue(find(panel.body, "Отключиться").getRight() <= 640);
+            prefs.edit().putInt("mode", VoiceGate.PTT).apply();
+            service.sound = new SoundSettings(prefs);
+            panel.refresh();
+            assertTrue(talk.isShown());
             field.setText("Привет");
             find(panel.body, "Чат сервера").performClick();
             render(panel.body, "serverChat");

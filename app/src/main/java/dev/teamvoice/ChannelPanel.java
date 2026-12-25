@@ -49,9 +49,10 @@ final class ChannelPanel {
         this.pickPhoto = pickPhoto;
         body = ui.line(true);
         LinearLayout top = ui.line(false);
-        ui.pad(top, 14, 5);
+        ui.pad(top, 11, 5);
         top.setBackgroundColor(PANEL);
         ui.brand(top);
+        ui.gap(top, 6);
         mic = ui.action(R.drawable.mic, "Микрофон", TEXT, v -> service.mute(!service.muted, service.deaf));
         sound = ui.action(R.drawable.headset, "Наушники", TEXT, v -> service.mute(service.muted, !service.deaf));
         top.addView(mic, ui.dp(46), ui.dp(46));
@@ -60,6 +61,10 @@ final class ChannelPanel {
         ui.gap(top, 5);
         top.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> settings.run()),
                 ui.dp(46), ui.dp(46));
+        ui.gap(top, 8);
+        ImageView leave = ui.action(R.drawable.exit, "Отключиться", RED, v -> service.disconnect(""));
+        leave.setBackground(ui.touch(0xff432736, 15));
+        top.addView(leave, ui.dp(46), ui.dp(46));
         ui.add(body, top, 0);
 
         LinearLayout header = ui.line(true);
@@ -116,7 +121,6 @@ final class ChannelPanel {
         level.setMax(70);
         level.setContentDescription("Уровень микрофона");
         ui.add(dock, level, 10);
-        ui.gap(dock, 8);
         talk = ui.button("", BLUE, TEXT, v -> {
             if (service.muted || service.deaf) service.mute(false, false);
         });
@@ -138,15 +142,10 @@ final class ChannelPanel {
             }
             return true;
         });
-        LinearLayout controls = ui.line(false);
         talk.setTextSize(15);
-        ui.fill(controls, talk);
-        ui.gap(controls, 10);
-        ImageView leave = ui.action(R.drawable.exit, "Отключиться", RED, v -> service.disconnect(""));
-        leave.setBackground(ui.touch(0xff432736, 15));
-        controls.addView(leave, ui.dp(52), ui.dp(52));
-        ui.add(dock, controls, 0);
-        ui.gap(dock, 6);
+        LinearLayout.LayoutParams talkSize = new LinearLayout.LayoutParams(-1, -2);
+        talkSize.setMargins(0, ui.dp(8), 0, ui.dp(6));
+        dock.addView(talk, talkSize);
         ui.add(body, dock, 0);
     }
 
@@ -157,11 +156,33 @@ final class ChannelPanel {
         serverCard.setVisibility(open ? View.GONE : View.VISIBLE);
         tabGap.setVisibility(open ? View.GONE : View.VISIBLE);
         list.setVisibility(open ? View.GONE : View.VISIBLE);
-        destinationRow.setVisibility(open && service.whisper == null ? View.GONE : View.VISIBLE);
+        updateDock();
     }
 
     private boolean pushMode() {
         return service.whisper != null || service.sound.mode == VoiceGate.PTT;
+    }
+
+    private String talkRestriction() {
+        return service.rooms.canTalk ? "Нужен канал Opus" : "Нет права говорить";
+    }
+
+    private void updateDock() {
+        Rooms rooms = service.rooms;
+        if (rooms == null) return;
+        Rooms.Channel room = rooms.channels.get(rooms.room);
+        boolean whisper = service.whisper != null;
+        // Whisper always requires a deliberate press, even with voice activation.
+        boolean automatic = service.sound.mode == VoiceGate.VOICE && !whisper;
+        boolean restricted = automatic && (!rooms.canTalk || (room != null && !room.supported()));
+        talk.setVisibility(automatic ? View.GONE : View.VISIBLE);
+        destinationRow.setVisibility(chat.open() && !whisper && !restricted ? View.GONE : View.VISIBLE);
+        String text = room == null ? "Вход в канал…" : room.name;
+        if (whisper) text = "Шёпот  ·  " + service.whisper.name;
+        else if (restricted) text = talkRestriction() + "  ·  " + text;
+        destination.setText(text);
+        destination.setTextColor(whisper || restricted ? AMBER : TEXT);
+        cancel.setVisibility(whisper ? View.VISIBLE : View.GONE);
     }
 
     void refresh() {
@@ -182,13 +203,7 @@ final class ChannelPanel {
         }
         int currentIndex = adapter.rebuild();
         if (moved && currentIndex >= 0) list.setSelection(Math.max(0, currentIndex - 1));
-        Rooms.Channel room = rooms.channels.get(currentRoom);
-        boolean whisper = service.whisper != null;
-        destinationRow.setVisibility(chat.open() && !whisper ? View.GONE : View.VISIBLE);
-        destination.setText(whisper ? "Шёпот  ·  " + service.whisper.name :
-                room == null ? "Вход в канал…" : room.name);
-        destination.setTextColor(whisper ? AMBER : TEXT);
-        cancel.setVisibility(whisper ? View.VISIBLE : View.GONE);
+        updateDock();
         mic.setImageDrawable(ui.icon(service.muted ? R.drawable.muted : R.drawable.mic, service.muted ? RED : TEXT, 24));
         mic.setContentDescription(service.muted ? "Включить микрофон" : "Выключить микрофон");
         sound.setImageDrawable(ui.icon(service.deaf ? R.drawable.deaf : R.drawable.headset, service.deaf ? RED : TEXT, 24));
@@ -218,8 +233,8 @@ final class ChannelPanel {
             lastSpeakers = new HashSet<>(speaking);
             adapter.updateSpeakers(before);
         }
-        boolean transmitting = engine.sending && engine.route.allowed;
         level.setProgress(service.muted || service.deaf ? 0 : Math.max(0, engine.level + 70));
+        if (talk.getVisibility() == View.GONE) return;
         int color = service.whisper == null ? BLUE : AMBER;
         String caption;
         if (service.deaf || service.muted) {
@@ -227,15 +242,15 @@ final class ChannelPanel {
             caption = service.deaf ? "Включить звук и микрофон" : "Включить микрофон";
         } else if (!engine.route.allowed) {
             color = TILE;
-            caption = service.rooms.canTalk ? "Нужен канал Opus" : "Нет права говорить";
-        } else if (transmitting) {
+            caption = talkRestriction();
+        } else if (engine.sending) {
             color = ACTIVE;
             caption = service.whisper == null ? "Вы говорите" : "Вы шепчете";
         } else if (pushMode()) {
             caption = service.whisper == null ? "Удерживайте, чтобы говорить" : "Удерживайте для шёпота";
         } else {
             color = TILE;
-            caption = service.sound.mode == VoiceGate.VOICE ? "Активация голосом" : "Открытый микрофон";
+            caption = "Открытый микрофон";
         }
         if (buttonColor != color) {
             buttonColor = color;

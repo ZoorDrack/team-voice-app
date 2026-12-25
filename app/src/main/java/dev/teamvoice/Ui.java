@@ -165,7 +165,10 @@ final class Ui {
     void brand(LinearLayout bar) {
         bar.addView(image(R.drawable.wave, ACCENT, 23), dp(23), dp(23));
         gap(bar, 9);
-        fill(bar, text("TeamVoice", 19, TEXT, true));
+        TextView name = text("TeamVoice", 19, TEXT, true);
+        name.setMaxLines(1);
+        name.setAutoSizeTextTypeUniformWithConfiguration(11, 19, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        bar.addView(name, new LinearLayout.LayoutParams(0, dp(46), 1));
     }
 
     void shadow(TextView text) {
