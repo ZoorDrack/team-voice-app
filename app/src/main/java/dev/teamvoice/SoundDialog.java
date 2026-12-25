@@ -49,6 +49,16 @@ final class SoundDialog {
         ui.add(body, ui.label("ВОСПРОИЗВЕДЕНИЕ"), 32);
         SeekBar volume = slider("Громкость", 0, 100, s.volume, "%");
         ui.add(body, ui.button("Устройство вывода", TILE, TEXT, v -> AudioOutputs.show(ui, apply)), 0);
+        ui.gap(body, 12);
+        ui.add(body, ui.button("Уведомления о чатах и толчках", TILE, TEXT, v -> {
+            var intent = new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ui.activity.getPackageName());
+            try { ui.activity.startActivity(intent); }
+            catch (android.content.ActivityNotFoundException ignored) {
+                android.widget.Toast.makeText(ui.activity, "Откройте настройки уведомлений TeamVoice в Android",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        }), 0);
         ui.dialog("Настройки звука", body, () -> {
             prefs.edit().putInt("mode", group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId())))
                     .putInt("threshold", threshold.getProgress()).putInt("gain", gain.getProgress())

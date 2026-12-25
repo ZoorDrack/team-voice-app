@@ -213,10 +213,18 @@ final class ChannelPanel {
     }
 
     boolean closeChat() { return chat.close(); }
+    void showChat(long channel) { chat.showChat(channel); }
+    boolean reading(long channel) { return chat.open() && chat.current().channel == channel; }
+    void clearVisibleAlert() {
+        if (chat.open()) service.read(chat.current().channel);
+    }
 
     private void toggleChat(boolean open) {
         service.hold(false);
-        if (open) service.history(chat.current());
+        if (open) {
+            clearVisibleAlert();
+            service.history(chat.current());
+        }
         serverCard.setVisibility(open ? View.GONE : View.VISIBLE);
         tabGap.setVisibility(open ? View.GONE : View.VISIBLE);
         list.setVisibility(open ? View.GONE : View.VISIBLE);

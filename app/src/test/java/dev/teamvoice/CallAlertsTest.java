@@ -1,0 +1,58 @@
+package dev.teamvoice;
+
+import android.Manifest;
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.content.Intent;
+
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class CallAlertsTest {
+    @Test public void activeRoomServerAndPokeHaveIndependentPrivateNotifications() throws Exception {
+        var app = RuntimeEnvironment.getApplication();
+        var manager = app.getSystemService(NotificationManager.class);
+        var notifications = shadowOf(manager);
+        var alerts = new CallAlerts(app);
+        var rooms = new Rooms(new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":7,"canTalk":true,
+                "channels":[{"id":7,"name":"Лобби","parent":0,"order":0,"codec":"OpusVoice","locked":false}],
+                "clients":[]}
+                """));
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS);
+        alerts.poke("session", "Аня", "Приём");
+        assertEquals(0, notifications.size());
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
+        alerts.chat("session", rooms, 8, "Аня", "Другая комната");
+        assertEquals(0, notifications.size());
+        alerts.chat("session", rooms, 7, "Аня", "Привет");
+        alerts.chat("session", rooms, 0, "Саша", "Объявление");
+        alerts.poke("session", "Саша", "Здесь?");
+        assertEquals(3, notifications.size());
+        var room = notifications.getNotification(CallAlerts.ROOM);
+        assertEquals(Notification.VISIBILITY_PRIVATE, room.visibility);
+        assertEquals("Аня · Лобби", room.extras.getString(Notification.EXTRA_TITLE));
+        Intent target = shadowOf(room.contentIntent).getSavedIntent();
+        assertEquals("session", target.getStringExtra(CallAlerts.SESSION));
+        assertEquals(7, target.getLongExtra(CallAlerts.CHAT, -1));
+        assertEquals(0, shadowOf(notifications.getNotification(CallAlerts.SERVER).contentIntent)
+                .getSavedIntent().getLongExtra(CallAlerts.CHAT, -1));
+        var poke = notifications.getNotification(CallAlerts.POKE);
+        assertNotEquals(poke.getChannelId(), room.getChannelId());
+        assertEquals(NotificationManager.IMPORTANCE_HIGH,
+                manager.getNotificationChannel(poke.getChannelId()).getImportance());
+        alerts.read(7);
+        assertEquals(2, notifications.size());
+        alerts.clear();
+        assertEquals(0, notifications.size());
+    }
+}

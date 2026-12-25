@@ -28,6 +28,7 @@ public final class VoiceService extends Service {
         void refresh();
         void meter();
         void notice(String text);
+        boolean reading(long channel);
     }
 
     final class Local extends Binder {
@@ -50,6 +51,7 @@ public final class VoiceService extends Service {
     String sessionId = java.util.UUID.randomUUID().toString();
     private boolean held;
     private Listener listener;
+    private CallAlerts alerts;
     private String notificationText = "";
     private final Runnable renewWake = new Runnable() {
         @Override public void run() {
@@ -78,6 +80,7 @@ public final class VoiceService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
+        alerts = new CallAlerts(this);
         identities = new IdentityStore(this);
         passwords = new PasswordStore(this);
         chatStore = new ChatStore(this);
@@ -257,8 +260,10 @@ public final class VoiceService extends Service {
                     }
                     pendingRoom = null;
                 }
-                if (rooms != null && rooms.room > 0 && rooms.room != updated.room)
+                if (rooms != null && rooms.room > 0 && rooms.room != updated.room) {
+                    alerts.read(rooms.room);
                     sync.cancel(chats.conversation(rooms.room));
+                }
                 rooms = updated;
                 if (profile != null) {
                     bindHistory(ChatLog.SERVER);
@@ -295,6 +300,7 @@ public final class VoiceService extends Service {
                 if (rooms != null) network.accept(event);
                 break;
             case "retry":
+                alerts.clear();
                 sessionId = java.util.UUID.randomUUID().toString();
                 if (rooms != null) Artwork.cancelAvatars(rooms.uid);
                 sync.reset();
@@ -332,7 +338,12 @@ public final class VoiceService extends Service {
                 });
                 break;
             case "chat":
-                chats.receive(event.getLong("channel"), event.getString("from"), event.getString("text"));
+                long channel = event.getLong("channel");
+                String author = event.getString("from");
+                String message = event.getString("text");
+                chats.receive(channel, author, message);
+                if (listener == null || !listener.reading(channel))
+                    alerts.chat(sessionId, rooms, channel, author, message);
                 break;
             case "chatResult":
                 chats.result(event.getLong("serial"), event.getString("error"), false);
@@ -340,6 +351,8 @@ public final class VoiceService extends Service {
             case "message":
                 if (!event.getBoolean("poke") && sync.accept(rooms, event.optString("uid"), event.getString("text")))
                     break;
+                if (event.getBoolean("poke"))
+                    alerts.poke(sessionId, event.getString("from"), event.getString("text"));
                 notice((event.getBoolean("poke") ? "Вас толкнул " : "") +
                         event.getString("from") + "  ·  " + event.getString("text"));
                 break;
@@ -392,6 +405,10 @@ public final class VoiceService extends Service {
             if (!historyError) notice("Не удалось открыть или сохранить локальную историю чата");
             historyError = true;
         });
+    }
+
+    void read(long channel) {
+        if (alerts != null) alerts.read(channel);
     }
 
     void history(ChatLog.Conversation chat) {
@@ -502,6 +519,7 @@ public final class VoiceService extends Service {
     }
 
     void disconnect(String reason) {
+        alerts.clear();
         main.removeCallbacks(renewWake);
         main.removeCallbacks(poll);
         main.removeCallbacks(timeout);

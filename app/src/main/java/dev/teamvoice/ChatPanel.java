@@ -202,6 +202,12 @@ final class ChatPanel {
         refresh();
     }
 
+    void showChat(long channel) {
+        if (rooms == null) return;
+        if (channel == ChatLog.SERVER) select(SERVER);
+        else if (channel == rooms.room && channel > 0) select(ROOM);
+    }
+
     boolean close() {
         if (!open()) return false;
         select(TREE);

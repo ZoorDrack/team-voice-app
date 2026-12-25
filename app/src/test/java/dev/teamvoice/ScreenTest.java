@@ -363,6 +363,13 @@ public class ScreenTest {
             assertEquals("Привет", field.getText().toString());
             assertTrue(panel.closeChat());
             assertFalse(panel.closeChat());
+            panel.showChat(20);
+            assertFalse(panel.reading(20));
+            panel.showChat(7);
+            assertTrue(panel.reading(7));
+            panel.showChat(0);
+            assertTrue(panel.reading(0));
+            panel.closeChat();
 
             var chat = new ChatPanel(new Ui(activity), log, (channel, text) -> {
                 long serial = log.outgoing(channel, text);

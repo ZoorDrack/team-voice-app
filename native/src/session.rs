@@ -468,6 +468,7 @@ impl Session {
                                             "text":message}));
                                     }
                                     MessageTarget::Client(_) | MessageTarget::Poke(_) => {
+                                        if invoker.id == con.get_state().map_err(describe)?.own_client { continue; }
                                         self.emit(json!({"type":"message","from":invoker.name,
                                             "uid":invoker.uid.as_deref().map(ToString::to_string),
                                             "poke":matches!(target, MessageTarget::Poke(_)), "text":message}));

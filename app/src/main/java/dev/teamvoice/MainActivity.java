@@ -71,9 +71,29 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         setContentView(root);
         book = new ServerBook(prefs);
         secrets = new PasswordStore(this);
-        launch = state == null;
+        launch = state == null && !getIntent().hasExtra(CallAlerts.SESSION);
         refresh();
         bindService(new Intent(this, VoiceService.class), binding, Context.BIND_AUTO_CREATE);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openAlert();
+    }
+
+    private void openAlert() {
+        if (service == null || panel == null || !getIntent().hasExtra(CallAlerts.SESSION)) return;
+        Intent intent = getIntent();
+        if (service.sessionId.equals(intent.getStringExtra(CallAlerts.SESSION))) {
+            panel.showChat(intent.getLongExtra(CallAlerts.CHAT, -1));
+        }
+        intent.removeExtra(CallAlerts.SESSION);
+        intent.removeExtra(CallAlerts.CHAT);
+    }
+
+    @Override public boolean reading(long channel) {
+        return visible && hasWindowFocus() && panel != null && panel.reading(channel);
     }
 
     @Override protected void onStart() {
@@ -91,6 +111,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (!focus && service != null) service.hold(false);
+        if (focus && panel != null) panel.clearVisibleAlert();
     }
 
     @Override protected void onStop() {
@@ -122,6 +143,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
                     setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
                 }
                 panel.refresh();
+                openAlert();
             } else {
                 panel = null;
                 LinearLayout progress = ui.line(true);
@@ -341,11 +363,17 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             edit(login.profile);
             return;
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        var missing = new java.util.ArrayList<String>();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            missing.add(Manifest.permission.RECORD_AUDIO);
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedAlerts", false)
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS);
+            prefs.edit().putBoolean("askedAlerts", true).apply();
+        }
+        if (!missing.isEmpty()) {
             pendingLogin = login;
-            requestPermissions(Build.VERSION.SDK_INT >= 33 ?
-                    new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS} :
-                    new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO);
+            requestPermissions(missing.toArray(new String[0]), AUDIO);
             return;
         }
         service.connect(login);
