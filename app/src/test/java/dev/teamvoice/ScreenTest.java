@@ -129,14 +129,14 @@ public class ScreenTest {
             session.rooms = new Rooms(new JSONObject("""
                 {"type":"state","name":"Орбита","uid":"test","me":1,"room":1,"canTalk":true,
                 "channels":[
-                {"id":1,"parent":0,"order":0,"name":"Star Citizen","locked":false,"codec":"OpusVoice"},
+                {"id":1,"parent":0,"order":0,"name":"Star Citizen","icon":1896493875,"locked":false,"codec":"OpusVoice"},
                 {"id":2,"parent":1,"order":0,"name":"Эскадрилья","locked":true,"codec":"OpusVoice"},
                 {"id":3,"parent":0,"order":1,"name":"The Elder Scrolls Online","locked":false,"codec":"OpusVoice"},
                 {"id":4,"parent":0,"order":3,"name":"Ночная смена","locked":false,"codec":"OpusVoice"},
                 {"id":5,"parent":0,"order":4,"name":"Таверна","locked":false,"codec":"OpusVoice"},
                 {"id":6,"parent":0,"order":5,"name":"Флудилка","locked":false,"codec":"OpusVoice"}],
                 "clients":[
-                {"id":1,"db":10,"channel":1,"name":"Саша","muted":false,"deaf":false,"away":false},
+                {"id":1,"db":10,"channel":1,"name":"Саша","badges":"overwolf=0:badges=0005232e-538e-4cb2-93b6-d7d83e873829","icons":[{"id":300,"name":"Server Admin"}],"muted":true,"deaf":false,"away":false},
                 {"id":3,"db":30,"channel":1,"name":"Феликс","avatar":"demo-avatar","muted":false,"deaf":false,"away":true,"awayText":"На обеде"},
                 {"id":2,"db":20,"channel":1,"name":"Кирилл","muted":false,"deaf":false,"away":false}]}
                 """));
@@ -150,12 +150,28 @@ public class ScreenTest {
             portrait.eraseColor(Ui.ACTIVE);
             new Ui(activity).icon(R.drawable.layers, Ui.ACCENT, 48).draw(new Canvas(portrait));
             new ImageCache(activity).write("avatar:test:demo-avatar", portrait);
+            var channelIcon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+            new Ui(activity).icon(R.drawable.layers, Ui.ACCENT, 24).draw(new Canvas(channelIcon));
+            new ImageCache(activity).write("avatar:test:icon:1896493875", channelIcon);
+            String uuid = "0005232e-538e-4cb2-93b6-d7d83e873829";
+            String base = "https://badges-content.teamspeak.com/" + uuid;
+            assertEquals("Example", BadgeCatalog.parse((base + "/Example\"").getBytes()).get(uuid));
+            assertTrue(BadgeCatalog.parse((base + "/../escape\"").getBytes()).isEmpty());
+            Bitmap badge = BadgeCatalog.render(("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+                    + "<circle cx='12' cy='12' r='11' fill='#46e5a1'/><circle cx='12' cy='12' r='7' fill='#173e68'/>"
+                    + "<path d='M6 13L10 17L18 8' fill='none' stroke='white' stroke-width='2'/></svg>").getBytes());
+            assertNotEquals(0, badge.getPixel(36, 36));
+            new ImageCache(activity).write("ts-badge:" + uuid, badge);
             ChannelPanel panel = new ChannelPanel(new Ui(activity), session, () -> {}, scope -> {});
             activity.setContentView(panel.body);
             panel.refresh();
             render(panel.body, "ready");
             AvatarView away = (AvatarView)find(panel.body, "Отошёл · На обеде");
             await(away::hasImage);
+            await(() -> find(panel.body, "Иконка канала «Star Citizen»").isShown());
+            await(() -> find(panel.body, "Значок TeamSpeak").isShown());
+            assertNotNull(find(panel.body, "Server Admin"));
+            assertNotNull(find(panel.body, "Микрофон выключен"));
             Bitmap icon = Bitmap.createBitmap(80, 72, Bitmap.Config.ARGB_8888);
             away.draw(new Canvas(icon));
             boolean whiteLetter = false;

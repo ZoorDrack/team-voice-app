@@ -140,6 +140,20 @@ final class Artwork {
         });
     }
 
+    void badge(String uuid, Target target) {
+        String key = "ts-badge:" + uuid;
+        if (!waitFor(key, target)) return;
+        FILES.execute(() -> {
+            Bitmap cached = disk.read(key, true);
+            if (cached != null) complete(key, cached);
+            else FETCH.execute(() -> {
+                Bitmap image = BadgeCatalog.load(uuid);
+                complete(key, image);
+                if (image != null) FILES.execute(() -> disk.write(key, image));
+            });
+        });
+    }
+
     void avatar(VoiceService service, String name, Target target) {
         if (name.isEmpty() || service.rooms == null) return;
         String server = service.rooms.uid;

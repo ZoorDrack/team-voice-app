@@ -1,5 +1,9 @@
 TeamVoice third-party software notices
 
+AndroidSVG 1.4 (https://bigbadaboom.github.io/androidsvg/)
+Copyright Paul LeBeau. Licensed under the Apache License, Version 2.0.
+The full Apache License is included below.
+
 Opus (Xiph.Org)
 --------------------------------------------------
 Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic,

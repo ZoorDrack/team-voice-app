@@ -444,11 +444,11 @@ final class ChannelPanel {
             view.setBackground(ui.artwork.forRoom(scope, c.banner, here, 11));
             view.setForeground(ui.touch(0, 11));
             view.setPadding(ui.dp(9), 0, 0, 0);
-            ImageView icon = ui.image(R.drawable.room, TEXT, 16);
-            icon.setBackground(ui.box(here ? BLUE : 0x9a34435e, 14, here ? ACCENT : 0x50ffffff));
-            ui.pad(icon, 5, 5);
-            view.addView(icon, ui.dp(28), ui.dp(28));
-            ui.gap(view, 9);
+            if (c.icon != 0) {
+                View image = Emblem.icon(ui, service, c.icon, "Иконка канала «" + c.name + "»");
+                view.addView(image, ui.dp(23), ui.dp(23));
+                ui.gap(view, 8);
+            } else ui.gap(view, 5);
             TextView label = ui.oneLine(c.name, 15, TEXT, true);
             ui.shadow(label);
             ui.fill(view, label);
@@ -501,6 +501,12 @@ final class ChannelPanel {
             return view;
         }
 
+        private void emblem(LinearLayout strip, View view) {
+            var size = new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18));
+            size.setMarginStart(ui.dp(4));
+            strip.addView(view, size);
+        }
+
         private void fillUser(LinearLayout view, Rooms.Peer peer) {
             view.removeAllViews();
             boolean speaking = lastSpeakers.contains(peer.id);
@@ -511,6 +517,17 @@ final class ChannelPanel {
             String label = peer.name + (peer.id == service.rooms.me ? "  ·  Вы" : "");
             ui.fill(view, ui.oneLine(label, 15, speaking || whispering ? color : peer.id == service.rooms.me ? ACCENT : TEXT, false));
             if (whispering) view.addView(ui.text("Шёпот", 12, AMBER, true));
+            if (!peer.badges.isEmpty() || !peer.icons.isEmpty()) {
+                // Scroll longer group lists without pushing the nickname off a narrow screen.
+                var strip = new android.widget.HorizontalScrollView(ui.activity);
+                strip.setHorizontalScrollBarEnabled(false);
+                var badges = ui.line(false);
+                strip.addView(badges);
+                for (String id : peer.badges) emblem(badges, Emblem.badge(ui, id));
+                peer.icons.forEach((id, name) -> emblem(badges, Emblem.icon(ui, service, id, name)));
+                int limit = Math.max(50, Math.min(140, ui.activity.getResources().getConfiguration().screenWidthDp / 3));
+                view.addView(strip, ui.dp(Math.min(limit, badges.getChildCount() * 22)), ui.dp(20));
+            }
             if (peer.deaf) {
                 ui.gap(view, 6);
                 view.addView(ui.image(R.drawable.deaf, RED, 17), ui.dp(17), ui.dp(17));

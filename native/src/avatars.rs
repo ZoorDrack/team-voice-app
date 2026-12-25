@@ -1,4 +1,4 @@
-//! Fetch only advertised, visible avatars. The filename comes from the authenticated
+//! Fetch only advertised avatars and icons. The filename comes from the authenticated
 //! client's UID, never from a caller-supplied path. Throttle file-transfer requests.
 use std::{
     collections::{HashMap, VecDeque},
@@ -44,17 +44,32 @@ impl Downloads {
         let Some(name) = self.queue.pop_front() else {
             return;
         };
-        let Some(uid) = con.get_state().ok().and_then(|b| {
-            b.clients
+        let Some(path) = con.get_state().ok().and_then(|b| {
+            if let Some(icon) = name.strip_prefix("icon:") {
+                let id = icon.parse::<u32>().ok()?;
+                if id == 0 {
+                    return None;
+                }
+                let allowed = b
+                    .channels
+                    .values()
+                    .any(|c| c.icon.is_some_and(|i| i.0 == id))
+                    || b.clients.values().any(|c| c.icon.0 == id)
+                    || b.server_groups.values().any(|g| g.icon.0 == id)
+                    || b.channel_groups.values().any(|g| g.icon.0 == id);
+                return allowed.then(|| format!("/icon_{id}"));
+            }
+            let uid = b
+                .clients
                 .values()
                 .find(|c| key(c).as_ref() == Some(&name))?
                 .uid
-                .as_ref()
-                .map(|u| u.as_avatar())
+                .as_ref()?;
+            Some(format!("/avatar_{}", uid.as_avatar()))
         }) else {
             return;
         };
-        if let Ok(handle) = con.download_file(ChannelId(0), &format!("/avatar_{uid}"), None, None) {
+        if let Ok(handle) = con.download_file(ChannelId(0), &path, None, None) {
             self.pending.insert(handle, (name, Instant::now()));
         }
     }

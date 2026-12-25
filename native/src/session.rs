@@ -211,6 +211,30 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
     packet.send_with_result(con).map_err(describe)
 }
 
+fn icons(book: &tsclientlib::data::Connection, client: &tsclientlib::data::Client) -> Vec<Value> {
+    let mut icons = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |id: u32, name: &str| {
+        if id != 0 && seen.insert(id) {
+            icons.push(json!({"id": id, "name": name}));
+        }
+    };
+    add(client.icon.0, "Значок участника");
+    let mut groups: Vec<_> = client
+        .server_groups
+        .iter()
+        .filter_map(|id| book.server_groups.get(id))
+        .collect();
+    groups.sort_by_key(|g| (g.sort_id, g.id.0));
+    for g in groups {
+        add(g.icon.0, &g.name);
+    }
+    if let Some(g) = book.channel_groups.get(&client.channel_group) {
+        add(g.icon.0, &g.name);
+    }
+    icons
+}
+
 fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
     let book = con.get_state().ok()?;
     let own = book.clients.get(&book.own_client)?;
@@ -221,7 +245,7 @@ fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
             json!({
                 "id":c.id.0, "parent":c.parent.0, "order":c.order.0, "name":c.name,
                 "banner": banners.urls.get(&c.id.0).map(String::as_str).unwrap_or_default(),
-                "guid":c.guid.as_deref().unwrap_or_default(),
+                "guid":c.guid.as_deref().unwrap_or_default(), "icon":c.icon.map(|i| i.0).unwrap_or_default(),
                 "locked":c.has_password.unwrap_or(false), "codec": format!("{:?}",c.codec)
             })
         })
@@ -231,7 +255,7 @@ fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
         "uid":c.uid.as_deref().map(ToString::to_string),
         "muted":c.input_muted || !c.input_hardware_enabled,
         "deaf":c.output_muted || !c.output_hardware_enabled, "away": c.away_message.is_some(), "awayText":c.away_message.as_deref().unwrap_or_default(),
-        "avatar":avatars::key(c).unwrap_or_default()
+        "avatar":avatars::key(c).unwrap_or_default(), "icons":icons(book,c), "badges":c.badges
     })).collect();
     Some(json!({"type":"state","name":book.server.name,
         "uid":con.get_server_key().ok()?.get_uid(), "banner":book.server.hostbanner_gfx_url, "me":own.id.0, "room":own.channel.0,

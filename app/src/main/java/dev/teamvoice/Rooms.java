@@ -16,17 +16,18 @@ import java.util.Set;
 
 final class Rooms {
     static final class Channel {
-        final long id, parent, order;
+        final long id, parent, order, icon;
         final String name, codec, banner, guid;
         final boolean locked;
         final List<Peer> peers = new ArrayList<>();
 
         Channel(long id, long parent, long order, String name, String codec, boolean locked) {
-            this(id, parent, order, name, codec, locked, "", "");
+            this(id, parent, order, name, codec, locked, "", "", 0);
         }
 
         Channel(long id, long parent, long order, String name, String codec, boolean locked,
-                String banner, String guid) {
+                String banner, String guid, long icon) {
+            this.icon = icon;
             this.banner = banner;
             this.guid = guid;
             this.id = id;
@@ -45,6 +46,8 @@ final class Rooms {
         final long db, channel;
         final String name, avatar, awayText, uid;
         final boolean muted, deaf, away;
+        final Map<Long,String> icons = new LinkedHashMap<>();
+        final List<String> badges = new ArrayList<>();
 
         Peer(JSONObject p) throws JSONException {
             id = p.getInt("id");
@@ -57,6 +60,17 @@ final class Rooms {
             away = p.getBoolean("away");
             awayText = p.optString("awayText");
             avatar = p.optString("avatar");
+            JSONArray list = p.optJSONArray("icons");
+            if (list != null) for (int i = 0; i < list.length(); i++) {
+                var entry = list.getJSONObject(i);
+                long icon = entry.optLong("id");
+                if (icon > 0) icons.put(icon, entry.optString("name"));
+            }
+            var matches = BadgeCatalog.UUID.matcher(p.optString("badges"));
+            while (matches.find() && badges.size() < 3) {
+                String uuid = matches.group().toLowerCase(java.util.Locale.ROOT);
+                if (!badges.contains(uuid)) badges.add(uuid);
+            }
         }
     }
 
@@ -81,7 +95,7 @@ final class Rooms {
             long id = c.getLong("id");
             channels.put(id, new Channel(id, c.getLong("parent"), c.getLong("order"),
                     c.getString("name"), c.getString("codec"), c.getBoolean("locked"),
-                    c.optString("banner"), c.optString("guid")));
+                    c.optString("banner"), c.optString("guid"), c.optLong("icon")));
         }
         JSONArray users = json.getJSONArray("clients");
         for (int i = 0; i < users.length(); i++) {

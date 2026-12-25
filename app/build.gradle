@@ -36,6 +36,7 @@ def buildVoice = tasks.register('buildVoice', Exec) {
 tasks.named('preBuild').configure { dependsOn buildVoice }
 
 dependencies {
+    implementation 'com.caverock:androidsvg:1.4'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.15.1'
 }

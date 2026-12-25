@@ -133,6 +133,43 @@ fn ts6_loopback() {
             .any(|channel| channel["banner"] == "https://example.org/room.jpg"));
         println!("Server and channel banners received");
     }
+    if let Ok(icon) = std::env::var("TS_TEST_ICON") {
+        let id = icon.parse::<u32>().unwrap();
+        assert!(
+            first["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["icon"] == id),
+            "Channel icon not advertised: {}",
+            first["channels"]
+        );
+        let key = format!("icon:{id}");
+        sender
+            .0
+            .commands
+            .try_send(Command::Avatar { key: key.clone() })
+            .unwrap();
+        sender.wait_for(|v| v["type"] == "avatar" && v["key"] == key);
+        assert_eq!(sender.0.take_avatar(&key).unwrap(), AVATAR);
+        println!("Channel icon received from TS6");
+    }
+    if std::env::var_os("TS_TEST_GROUP").is_some() {
+        let visible = |v: &Value| {
+            v["type"] == "state"
+                && v["clients"].as_array().unwrap().iter().any(|c| {
+                    c["icons"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|i| i["id"] == 300 && i["name"] == "Guest")
+                })
+        };
+        if !visible(&first) {
+            sender.wait_for(visible);
+        }
+        println!("Server group icon received from TS6");
+    }
     let pin = first["uid"].as_str().unwrap();
     assert!(!pin.is_empty());
     let mismatch = Client::with_password("TeamVoiceCheck", "not-sent", "AA==");
