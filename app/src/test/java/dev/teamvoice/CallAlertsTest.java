@@ -18,6 +18,45 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public class CallAlertsTest {
+    private Rooms state(int otherRoom) throws Exception {
+        var state = new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":7,"canTalk":true,
+                "channels":[],"clients":[]}
+                """);
+        if (otherRoom > 0) state.getJSONArray("clients").put(new JSONObject("""
+                {"name":"Ирина","id":2,"db":12,"muted":false,"deaf":false,"away":false}
+                """).put("channel", otherRoom));
+        return new Rooms(state);
+    }
+
+    @Test public void connectionEventsDoNotReplayRosterAndCanBeDisabled() throws Exception {
+        var app = RuntimeEnvironment.getApplication();
+        var prefs = app.getSharedPreferences("voice", 0);
+        prefs.edit().putBoolean(SessionEvents.SOUND, false).apply();
+        var empty = state(0);
+        var here = state(7);
+        var elsewhere = state(8);
+        assertTrue(SessionEvents.compare(null, here, prefs).text.contains("Орбита"));
+        assertNull(SessionEvents.compare(here, here, prefs));
+        assertTrue(SessionEvents.compare(empty, here, prefs).entering);
+        assertFalse(SessionEvents.compare(here, empty, prefs).entering);
+        assertTrue(SessionEvents.compare(elsewhere, here, prefs).entering);
+        assertFalse(SessionEvents.compare(here, elsewhere, prefs).entering);
+        prefs.edit().putBoolean(SessionEvents.MEMBERS, false).apply();
+        assertNull(SessionEvents.compare(here, empty, prefs));
+        assertNotNull(SessionEvents.compare(elsewhere, here, prefs));
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
+        var events = new CallAlerts(app);
+        var manager = shadowOf(app.getSystemService(NotificationManager.class));
+        events.roster("id", elsewhere, here, null, false);
+        assertNotNull(manager.getNotification(CallAlerts.EVENT));
+        events.clear();
+        prefs.edit().putBoolean(SessionEvents.ENABLED, false).apply();
+        events.roster("id", elsewhere, here, null, false);
+        events.connection("id", "Связь потеряна", null, false);
+        assertNull(manager.getNotification(CallAlerts.EVENT));
+    }
+
     @Test public void activeRoomServerAndPokeHaveIndependentPrivateNotifications() throws Exception {
         var app = RuntimeEnvironment.getApplication();
         var manager = app.getSystemService(NotificationManager.class);

@@ -50,7 +50,20 @@ final class SoundDialog {
         SeekBar volume = slider("Громкость", 0, 100, s.volume, "%");
         ui.add(body, ui.button("Устройство вывода", TILE, TEXT, v -> AudioOutputs.show(ui, apply)), 0);
         ui.gap(body, 12);
-        ui.add(body, ui.button("Уведомления о чатах и толчках", TILE, TEXT, v -> {
+        ui.add(body, ui.label("УВЕДОМЛЕНИЯ"), 32);
+        Switch events = toggle("События подключения", prefs.getBoolean(SessionEvents.ENABLED, true), true);
+        Switch mine = toggle("Моя связь и смена комнаты", prefs.getBoolean(SessionEvents.SELF, true), true);
+        Switch members = toggle("Вход и выход с сервера", prefs.getBoolean(SessionEvents.MEMBERS, true), true);
+        Switch moves = toggle("Переходы в мою комнату и из неё", prefs.getBoolean(SessionEvents.ROOM, true), true);
+        Switch sound = toggle("Звуки событий", prefs.getBoolean(SessionEvents.SOUND, true), true);
+        Runnable visibility = () -> {
+            for (Switch option : new Switch[]{mine, members, moves, sound})
+                option.setVisibility(events.isChecked() ? View.VISIBLE : View.GONE);
+        };
+        events.setOnCheckedChangeListener((button, on) -> visibility.run());
+        visibility.run();
+        ui.gap(body, 10);
+        ui.add(body, ui.button("Уведомления Android", TILE, TEXT, v -> {
             var intent = new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ui.activity.getPackageName());
             try { ui.activity.startActivity(intent); }
@@ -63,7 +76,10 @@ final class SoundDialog {
             prefs.edit().putInt("mode", group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId())))
                     .putInt("threshold", threshold.getProgress()).putInt("gain", gain.getProgress())
                     .putInt("volume", volume.getProgress()).putBoolean("noise", noise.isChecked())
-                    .putBoolean("echo", echo.isChecked()).putBoolean("agc", agc.isChecked()).apply();
+                    .putBoolean("echo", echo.isChecked()).putBoolean("agc", agc.isChecked())
+                    .putBoolean(SessionEvents.ENABLED, events.isChecked()).putBoolean(SessionEvents.SELF, mine.isChecked())
+                    .putBoolean(SessionEvents.MEMBERS, members.isChecked()).putBoolean(SessionEvents.ROOM, moves.isChecked())
+                    .putBoolean(SessionEvents.SOUND, sound.isChecked()).apply();
             apply.run();
         }, "Применить");
     }

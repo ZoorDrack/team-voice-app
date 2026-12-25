@@ -154,6 +154,7 @@ public final class VoiceService extends Service {
     void connect(Login login) {
         if (active() || !ready() || !login.matches()) return;
         sessionId = java.util.UUID.randomUUID().toString();
+        alerts.clear();
         profile = login.profile;
         historyError = false;
         Endpoint endpoint = Endpoint.parse(profile.address);
@@ -264,6 +265,7 @@ public final class VoiceService extends Service {
                     alerts.read(rooms.room);
                     sync.cancel(chats.conversation(rooms.room));
                 }
+                Rooms previous = rooms;
                 rooms = updated;
                 if (profile != null) {
                     bindHistory(ChatLog.SERVER);
@@ -288,6 +290,7 @@ public final class VoiceService extends Service {
                     }
                 }
                 updateRoute();
+                alerts.roster(sessionId, previous, rooms, listener, deaf);
                 refresh();
                 break;
             case "avatar":
@@ -312,6 +315,7 @@ public final class VoiceService extends Service {
                 rooms = null;
                 updateRoute();
                 status = "Восстановление соединения…";
+                alerts.connection(sessionId, "Связь потеряна. Переподключение…", listener, deaf);
                 main.postDelayed(timeout, 45000);
                 refresh();
                 break;
@@ -537,6 +541,10 @@ public final class VoiceService extends Service {
             audio = null;
         }
         if (active()) Bridge.close(handle);
+        if (rooms != null || !reason.isEmpty()) {
+            String message = reason.isEmpty() ? "Отключено от «" + rooms.server + "»" : reason;
+            alerts.connection(sessionId, message, listener, deaf);
+        }
         if (rooms != null) Artwork.cancelAvatars(rooms.uid);
         sync.reset();
         chats.clear();
