@@ -1,4 +1,6 @@
+use crate::banners::Banners;
 use crate::voice::{Frame, Transmitter};
+use base64::prelude::*;
 use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -24,6 +26,8 @@ pub struct Login {
     name: String,
     password: String,
     identity: String,
+    #[serde(default)]
+    pin: String,
     muted: bool,
     deaf: bool,
 }
@@ -74,6 +78,13 @@ fn describe(err: tsclientlib::Error) -> String {
         }
         tsclientlib::Error::ConnectTs(TsError::ClientVersionOutdated) => {
             "Сервер требует более новую версию клиента. Проверьте поддержку TS3.".into()
+        }
+        tsclientlib::Error::ConnectFailed { ref errors, .. }
+            if errors
+                .iter()
+                .any(|e| matches!(e, tsclientlib::Error::ServerUidMismatch(_))) =>
+        {
+            "Идентификатор сервера изменился. Сохранённый пароль не отправлен.".into()
         }
         tsclientlib::Error::ConnectFailed { .. } => {
             "Сервер не ответил. Проверьте адрес, UDP-порт и совместимость с клиентами TS3.".into()
@@ -131,7 +142,7 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<(), String> {
     Ok(())
 }
 
-fn snapshot(con: &Connection) -> Option<Value> {
+fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
     let book = con.get_state().ok()?;
     let own = book.clients.get(&book.own_client)?;
     let channels: Vec<_> = book
@@ -140,6 +151,8 @@ fn snapshot(con: &Connection) -> Option<Value> {
         .map(|c| {
             json!({
                 "id":c.id.0, "parent":c.parent.0, "order":c.order.0, "name":c.name,
+                "banner": banners.urls.get(&c.id.0).map(String::as_str).unwrap_or_default(),
+                "guid":c.guid.as_deref().unwrap_or_default(),
                 "locked":c.has_password.unwrap_or(false), "codec": format!("{:?}",c.codec)
             })
         })
@@ -149,10 +162,9 @@ fn snapshot(con: &Connection) -> Option<Value> {
         "muted":c.input_muted || !c.input_hardware_enabled,
         "deaf":c.output_muted || !c.output_hardware_enabled, "away": c.away_message.is_some()
     })).collect();
-    Some(
-        json!({"type":"state","name":book.server.name, "me":own.id.0, "room":own.channel.0,
-        "canTalk": con.can_send_audio(), "channels":channels, "clients":clients}),
-    )
+    Some(json!({"type":"state","name":book.server.name,
+        "uid":con.get_server_key().ok()?.get_uid(), "banner":book.server.hostbanner_gfx_url, "me":own.id.0, "room":own.channel.0,
+        "canTalk": con.can_send_audio(), "channels":channels, "clients":clients}))
 }
 
 impl Session {
@@ -214,12 +226,18 @@ impl Session {
             .version(Version::Android_3_X_X)
             .input_muted(login.muted)
             .output_muted(login.deaf);
+        if !login.pin.is_empty() {
+            let bytes = BASE64_STANDARD
+                .decode(&login.pin)
+                .map_err(|_| "Ошибка сохранённого адреса")?;
+            options = options.server(tsclientlib::UidBuf(bytes));
+        }
         if !login.password.is_empty() {
             options = options.password(login.password);
         }
         let mut con = options.connect().map_err(describe)?;
         let mut tx = Transmitter::default();
-        let mut subscribed = false;
+        let mut banners: Option<Arc<Mutex<Banners>>> = None;
         let mut dirty = false;
         let mut refresh = time::interval(Duration::from_millis(90));
         refresh.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -233,10 +251,16 @@ impl Session {
                     }
                     return Ok(());
                 }
-                _ = refresh.tick(), if dirty => {
-                    if let Some(state) = snapshot(&con) {
-                        self.emit(state);
-                        dirty = false;
+                _ = refresh.tick(), if banners.is_some() => {
+                    if let Some(ref banners) = banners {
+                        let mut images = banners.lock().unwrap();
+                        if dirty || images.changed {
+                            if let Some(state) = snapshot(&con, &images) {
+                                self.emit(state);
+                                dirty = false;
+                                images.changed = false;
+                            }
+                        }
                     }
                 }
                 Some(cmd) = commands.recv() => {
@@ -248,10 +272,10 @@ impl Session {
                 event = async { con.events().next().await } => match event.ok_or("Сервер закрыл соединение")?.map_err(describe)? {
                     StreamItem::BookEvents(events) => {
                         dirty = true;
-                        if !subscribed {
+                        if banners.is_none() {
+                            banners = Some(Banners::attach(&mut con)?);
                             con.get_state().map_err(describe)?.server.set_subscribed(true)
                                 .send_with_result(&mut con).map_err(describe)?;
-                            subscribed = true;
                         }
                         for event in events {
                             if let Event::Message { target, invoker, message } = event {
@@ -273,7 +297,7 @@ impl Session {
                     StreamItem::DisconnectedTemporarily(_) => {
                         tx = Transmitter::default();
                         self.audio.lock().unwrap().reset();
-                        subscribed = false;
+                        banners = None;
                         dirty = false;
                         self.emit(json!({"type":"retry"}));
                     }

@@ -16,15 +16,19 @@ impl Drop for Client {
 
 impl Client {
     fn new(name: &str) -> Self {
-        Self::with_password(name, &std::env::var("TS_TEST_PASSWORD").unwrap_or_default())
+        Self::with_password(
+            name,
+            &std::env::var("TS_TEST_PASSWORD").unwrap_or_default(),
+            "",
+        )
     }
 
-    fn with_password(name: &str, password: &str) -> Self {
+    fn with_password(name: &str, password: &str, pin: &str) -> Self {
         let id = identity_info(&Identity::create());
         Self(Session::start(
             serde_json::from_value(json!({
                 "host":"127.0.0.1", "port":19987, "identity":id["key"], "name":name,
-                "password":password,
+                "password":password,"pin":pin,
                 "muted":false, "deaf":false
             }))
             .unwrap(),
@@ -68,7 +72,7 @@ impl Client {
 #[ignore = "needs a local TeamSpeak test server on 127.0.0.1:19987"]
 fn ts6_loopback() {
     if std::env::var("TS_TEST_PASSWORD").is_ok_and(|password| !password.is_empty()) {
-        let unauthenticated = Client::with_password("TeamVoiceGuest", "");
+        let unauthenticated = Client::with_password("TeamVoiceGuest", "", "");
         unauthenticated
             .wait_for(|v| v["type"] == "closed" && v["text"] == "Неверный пароль сервера");
         println!("Server rejected connection without password");
@@ -80,7 +84,30 @@ fn ts6_loopback() {
         "Connected; channels: {}",
         first["channels"].as_array().unwrap().len()
     );
-    let listener = Client::new("TeamVoiceB");
+    if std::env::var_os("TS_TEST_BANNERS").is_some() {
+        assert_eq!(first["banner"], "https://example.org/server.jpg");
+        assert!(first["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|channel| channel["banner"] == "https://example.org/room.jpg"));
+        println!("Server and channel banners received");
+    }
+    let pin = first["uid"].as_str().unwrap();
+    assert!(!pin.is_empty());
+    let mismatch = Client::with_password("TeamVoiceCheck", "not-sent", "AA==");
+    mismatch.wait_for(|v| {
+        v["type"] == "closed"
+            && v["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("не отправлен")
+    });
+    let listener = Client::with_password(
+        "TeamVoiceB",
+        &std::env::var("TS_TEST_PASSWORD").unwrap_or_default(),
+        pin,
+    );
     let second = listener.wait_for(|v| v["type"] == "state");
     let other = Client::new("TeamVoiceC");
     let third = other.wait_for(|v| v["type"] == "state");

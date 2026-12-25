@@ -3,7 +3,6 @@ package dev.teamvoice;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.text.InputFilter;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,70 +19,91 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import static dev.teamvoice.Ui.*;
 
 final class ChannelPanel {
     private final Ui ui;
     private final VoiceService service;
+    private final Consumer<String> pickPhoto;
+    private final LinearLayout serverCard;
     private final TextView title, summary, destination, talk;
     private final ImageView mic, sound, cancel;
     private final ProgressBar level;
     private final ListView list;
     private final TreeAdapter adapter = new TreeAdapter();
     private final Set<Long> collapsed = new HashSet<>();
-    private final Set<Integer> lastSpeakers = new HashSet<>();
+    private Set<Integer> lastSpeakers = new HashSet<>();
     private long currentRoom;
     private int buttonColor;
     final LinearLayout body;
 
     @SuppressLint("ClickableViewAccessibility")
-    ChannelPanel(Ui ui, VoiceService service, Runnable settings) {
+    ChannelPanel(Ui ui, VoiceService service, Runnable settings, Consumer<String> pickPhoto) {
         this.ui = ui;
         this.service = service;
+        this.pickPhoto = pickPhoto;
         body = ui.line(true);
         LinearLayout top = ui.line(false);
-        ui.pad(top, 18, 14);
-        ImageView brand = ui.image(R.drawable.wave, MINT, 23);
-        brand.setBackground(ui.box(GREEN, 14, 0));
-        ui.pad(brand, 10, 10);
-        top.addView(brand, ui.dp(46), ui.dp(46));
-        ui.gap(top, 13);
-        LinearLayout meta = ui.line(true);
-        title = ui.oneLine("", 20, TEXT, true);
-        summary = ui.oneLine("", 13, MINT, false);
-        ui.add(meta, title, 0);
-        ui.add(meta, summary, 0);
-        ui.fill(top, meta);
-        ui.gap(top, 8);
+        ui.pad(top, 14, 5);
+        top.setBackgroundColor(PANEL);
+        ui.brand(top);
+        mic = ui.action(R.drawable.mic, "Микрофон", TEXT, v -> service.mute(!service.muted, service.deaf));
+        sound = ui.action(R.drawable.headset, "Наушники", TEXT, v -> service.mute(service.muted, !service.deaf));
+        top.addView(mic, ui.dp(46), ui.dp(46));
+        ui.gap(top, 5);
+        top.addView(sound, ui.dp(46), ui.dp(46));
+        ui.gap(top, 5);
         top.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> settings.run()),
                 ui.dp(46), ui.dp(46));
         ui.add(body, top, 0);
-        TextView label = ui.label("КАНАЛЫ");
-        ui.pad(label, 20, 6);
-        ui.add(body, label, 0);
+
+        LinearLayout header = ui.line(true);
+        ui.pad(header, 12, 12);
+        serverCard = ui.line(false);
+        ui.pad(serverCard, 12, 9);
+        ImageView brand = new ImageView(ui.activity);
+        brand.setImageResource(R.drawable.layers);
+        serverCard.addView(brand, ui.dp(44), ui.dp(44));
+        ui.gap(serverCard, 12);
+        LinearLayout meta = ui.line(true);
+        title = ui.oneLine("", 19, TEXT, true);
+        summary = ui.oneLine("", 13, TEXT, false);
+        ui.shadow(title);
+        ui.shadow(summary);
+        ui.add(meta, title, 0);
+        ui.gap(meta, 3);
+        ui.add(meta, summary, 0);
+        ui.fill(serverCard, meta);
+        ImageView edit = ui.action(R.drawable.photo, "Фон сервера", TEXT, v -> editServer());
+        edit.setBackground(ui.touch(0x80111d33, 12));
+        serverCard.addView(edit, ui.dp(44), ui.dp(44));
+        serverCard.setOnLongClickListener(v -> { editServer(); return true; });
+        ui.add(header, serverCard, 78);
+        ui.add(body, header, 0);
         list = new ListView(ui.activity);
         list.setDivider(null);
         list.setSelector(android.R.color.transparent);
-        ui.pad(list, 10, 2);
+        ui.pad(list, 12, 0);
         list.setAdapter(adapter);
         ui.fill(body, list);
 
         LinearLayout dock = ui.line(true);
         dock.setBackgroundColor(PANEL);
-        ui.pad(dock, 16, 10);
+        ui.pad(dock, 14, 8);
         LinearLayout row = ui.line(false);
         destination = ui.oneLine("", 15, TEXT, true);
         ui.fill(row, destination);
         cancel = ui.action(R.drawable.close, "Завершить шёпот", AMBER, v -> service.cancelWhisper());
         row.addView(cancel, ui.dp(40), ui.dp(40));
-        ui.add(dock, row, 42);
+        ui.add(dock, row, 38);
         level = new ProgressBar(ui.activity, null, android.R.attr.progressBarStyleHorizontal);
         level.setMax(70);
         level.setContentDescription("Уровень микрофона");
         ui.add(dock, level, 10);
         ui.gap(dock, 8);
-        talk = ui.button("", MINT, BG, v -> {
+        talk = ui.button("", BLUE, TEXT, v -> {
             if (service.muted || service.deaf) service.mute(false, false);
         });
         talk.setOnTouchListener((v, event) -> {
@@ -104,18 +124,15 @@ final class ChannelPanel {
             }
             return true;
         });
-        ui.add(dock, talk, 0);
-        ui.gap(dock, 12);
         LinearLayout controls = ui.line(false);
-        mic = ui.action(R.drawable.mic, "Микрофон", TEXT, v -> service.mute(!service.muted, service.deaf));
-        sound = ui.action(R.drawable.headset, "Наушники", TEXT, v -> service.mute(service.muted, !service.deaf));
+        talk.setTextSize(15);
+        ui.fill(controls, talk);
+        ui.gap(controls, 10);
         ImageView leave = ui.action(R.drawable.exit, "Отключиться", RED, v -> service.disconnect(""));
         leave.setBackground(ui.touch(0xff432736, 15));
-        for (ImageView key : new ImageView[]{mic, sound, leave}) {
-            if (key != mic) ui.gap(controls, 12);
-            controls.addView(key, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
-        }
+        controls.addView(leave, ui.dp(52), ui.dp(52));
         ui.add(dock, controls, 0);
+        ui.gap(dock, 6);
         ui.add(body, dock, 0);
     }
 
@@ -125,6 +142,7 @@ final class ChannelPanel {
 
     void refresh() {
         Rooms rooms = service.rooms;
+        serverCard.setBackground(ui.artwork.forRoom("header:" + rooms.uid, rooms.banner, 0, false, 13));
         title.setText(rooms.server);
         summary.setText(ui.activity.getString(R.string.online, rooms.peers.size()));
         boolean moved = rooms.room != currentRoom;
@@ -156,15 +174,18 @@ final class ChannelPanel {
         AudioEngine engine = service.audio;
         if (engine == null) return;
         Set<Integer> speaking = service.speakers;
-        if (engine.sending) speaking.add(service.rooms.me);
+        if (engine.sending) {
+            speaking = new HashSet<>(speaking);
+            speaking.add(service.rooms.me);
+        }
         if (!speaking.equals(lastSpeakers)) {
-            lastSpeakers.clear();
-            lastSpeakers.addAll(speaking);
-            adapter.notifyDataSetChanged();
+            Set<Integer> before = lastSpeakers;
+            lastSpeakers = new HashSet<>(speaking);
+            adapter.updateSpeakers(before);
         }
         boolean transmitting = engine.sending && engine.route.allowed;
         level.setProgress(service.muted || service.deaf ? 0 : Math.max(0, engine.level + 70));
-        int color = service.whisper == null ? MINT : AMBER;
+        int color = service.whisper == null ? BLUE : AMBER;
         String caption;
         if (service.deaf || service.muted) {
             color = TILE;
@@ -173,7 +194,7 @@ final class ChannelPanel {
             color = TILE;
             caption = service.rooms.canTalk ? "Нужен канал Opus" : "Нет права говорить";
         } else if (transmitting) {
-            color = GREEN;
+            color = ACTIVE;
             caption = service.whisper == null ? "Вы говорите" : "Вы шепчете";
         } else if (pushMode()) {
             caption = service.whisper == null ? "Удерживайте, чтобы говорить" : "Удерживайте для шёпота";
@@ -184,22 +205,62 @@ final class ChannelPanel {
         if (buttonColor != color) {
             buttonColor = color;
             talk.setBackground(ui.touch(color, 15));
-            talk.setTextColor(color == GREEN ? MINT : color == TILE ? TEXT : BG);
+            talk.setTextColor(color == AMBER ? PANEL : color == ACTIVE ? ACCENT : TEXT);
         }
         if (!caption.contentEquals(talk.getText())) talk.setText(caption);
+    }
+
+    private void editServer() {
+        if (service.rooms != null) editBanner("header:" + service.rooms.uid, service.rooms.server);
+    }
+
+    private void editBanner(String scope, String name) {
+        LinearLayout choices = ui.line(true);
+        ui.pad(choices, 18, 10);
+        AlertDialog dialog = new AlertDialog.Builder(ui.activity).setTitle(name)
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("По умолчанию", (d, w) -> {
+                    ui.artwork.choose(scope, -1);
+                    if (service.rooms != null) refresh();
+                }).create();
+        android.widget.ScrollView scroll = new android.widget.ScrollView(ui.activity);
+        scroll.addView(choices);
+        dialog.setView(scroll);
+        ui.add(choices, ui.text("Фон на этом устройстве", 14, SUB, false), 34);
+        ui.add(choices, ui.button("Выбрать изображение", BLUE, TEXT, v -> {
+            dialog.dismiss();
+            pickPhoto.accept(scope);
+        }), 0);
+        String[] titles = {"Горы", "Орбита", "Штурм", "Долина", "Неон", "Гавань"};
+        for (int i = 0; i < Artwork.COUNT; i++) {
+            int strip = i;
+            TextView sample = ui.text(titles[i], 15, TEXT, true);
+            ui.shadow(sample);
+            ui.pad(sample, 12, 5);
+            sample.setBackground(ui.artwork.builtIn(i, 10));
+            sample.setOnClickListener(v -> {
+                ui.artwork.choose(scope, strip);
+                dialog.dismiss();
+                if (service.rooms != null) refresh();
+            });
+            ui.gap(choices, 9);
+            ui.add(choices, sample, 46);
+        }
+        dialog.show();
     }
 
     private void join(Rooms.Channel c) {
         if (c.id == currentRoom) return;
         if (!c.locked) {
-            service.move(c.id, "");
+            service.move(c.id, null);
             return;
         }
-        EditText password = ui.field("Пароль канала", R.drawable.lock, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         LinearLayout prompt = ui.line(true);
         ui.pad(prompt, 20, 12);
-        ui.add(prompt, password, 0);
-        ui.dialog(c.name, prompt, () -> service.move(c.id, password.getText().toString()), "Войти");
+        PasswordField password = new PasswordField(ui, prompt, "Пароль канала");
+        AlertDialog dialog = ui.dialog(c.name, prompt, () -> service.move(c.id, password.take()), "Войти");
+        password.onReady = () -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(password.ready());
+        password.bind(service.rooms.scope(c));
     }
 
     private void actions(Rooms.Peer peer) {
@@ -262,50 +323,89 @@ final class ChannelPanel {
         private LinearLayout channelRow(Rooms.Row row) {
             Rooms.Channel c = row.channel;
             boolean here = currentRoom == c.id;
+            LinearLayout wrap = ui.line(true);
+            wrap.setPadding(ui.dp(14 * Math.min(row.depth, 5)), ui.dp(3), 0, ui.dp(4));
             LinearLayout view = ui.line(false);
-            view.setPadding(ui.dp(12 * Math.min(row.depth, 6)), 0, ui.dp(12), 0);
-            view.setBackground(ui.touch(here ? GREEN : BG, 12));
-            ImageView expand = ui.image(collapsed.contains(c.id) ? R.drawable.next : R.drawable.down, SUB, 18);
+            int strip = Math.floorMod((int) (c.id % Artwork.COUNT), Artwork.COUNT);
+            String scope = service.rooms.scope(c);
+            view.setBackground(ui.artwork.forRoom(scope, c.banner, strip, here, 11));
+            view.setForeground(ui.touch(0, 11));
+            view.setPadding(ui.dp(9), 0, 0, 0);
+            ImageView icon = ui.image(R.drawable.room, TEXT, 16);
+            icon.setBackground(ui.box(here ? BLUE : 0x9a34435e, 14, here ? ACCENT : 0x50ffffff));
+            ui.pad(icon, 5, 5);
+            view.addView(icon, ui.dp(28), ui.dp(28));
+            ui.gap(view, 9);
+            TextView label = ui.oneLine(c.name, 15, TEXT, true);
+            ui.shadow(label);
+            ui.fill(view, label);
+            if (c.locked) view.addView(ui.image(R.drawable.lock, TEXT, 16), ui.dp(16), ui.dp(16));
+            if (!c.peers.isEmpty()) {
+                ui.gap(view, 6);
+                TextView total = ui.text(String.valueOf(c.peers.size()), 13, TEXT, true);
+                total.setGravity(Gravity.CENTER);
+                total.setBackground(ui.box(0x99111b2f, 9, 0));
+                ui.pad(total, 6, 1);
+                view.addView(total);
+            }
+            ImageView expand = ui.image(collapsed.contains(c.id) ? R.drawable.next : R.drawable.down, TEXT, 18);
             expand.setContentDescription(collapsed.contains(c.id) ? "Развернуть" : "Свернуть");
             ui.pad(expand, 12, 12);
             expand.setOnClickListener(v -> {
                 if (!collapsed.remove(c.id)) collapsed.add(c.id);
                 rebuild();
             });
-            view.addView(expand, ui.dp(42), ui.dp(48));
-            view.addView(ui.image(R.drawable.room, here ? MINT : SUB, 19), ui.dp(19), ui.dp(19));
-            ui.gap(view, 9);
-            ui.fill(view, ui.oneLine(c.name, 16, here ? MINT : TEXT, true));
-            if (c.locked) view.addView(ui.image(R.drawable.lock, SUB, 16), ui.dp(16), ui.dp(16));
-            ui.gap(view, 9);
-            view.addView(ui.text(String.valueOf(c.peers.size()), 13, SUB, true));
+            view.addView(expand, ui.dp(42), ui.dp(46));
             view.setOnClickListener(v -> join(c));
-            return view;
+            view.setOnLongClickListener(v -> {
+                editBanner(scope, c.name);
+                return true;
+            });
+            ui.add(wrap, view, 46);
+            return wrap;
+        }
+
+        // Don't reload banners or interrupt a long press as people start and stop talking.
+        void updateSpeakers(Set<Integer> before) {
+            for (int i = 0; i < list.getChildCount(); i++) {
+                View child = list.getChildAt(i);
+                if (!(child.getTag() instanceof Rooms.Peer peer)) continue;
+                if (before.contains(peer.id) != lastSpeakers.contains(peer.id)
+                        || before.contains(-peer.id) != lastSpeakers.contains(-peer.id)) {
+                    fillUser((LinearLayout) child, peer);
+                }
+            }
         }
 
         private LinearLayout userRow(Rooms.Row row, Rooms.Peer peer) {
+            LinearLayout view = ui.line(false);
+            view.setTag(peer);
+            view.setBackground(ui.touch(peer.id == service.rooms.me ? 0x504575ac : BG, 12));
+            view.setPadding(ui.dp(16 + 14 * Math.min(row.depth, 5)), ui.dp(6), ui.dp(14), ui.dp(6));
+            if (peer.id != service.rooms.me) view.setOnClickListener(v -> actions(peer));
+            fillUser(view, peer);
+            return view;
+        }
+
+        private void fillUser(LinearLayout view, Rooms.Peer peer) {
+            view.removeAllViews();
             boolean speaking = lastSpeakers.contains(peer.id);
             boolean whispering = lastSpeakers.contains(-peer.id);
-            int color = whispering ? AMBER : speaking ? MINT : SUB;
-            LinearLayout view = ui.line(false);
-            view.setBackground(ui.touch(BG, 12));
-            view.setPadding(ui.dp(44 + 12 * Math.min(row.depth, 6)), ui.dp(7), ui.dp(14), ui.dp(7));
+            int color = whispering ? AMBER : speaking ? ACCENT : SUB;
             String initial = peer.name.isEmpty() ? "?" : peer.name.substring(0, peer.name.offsetByCodePoints(0, 1));
             TextView avatar = ui.text(initial, 14, color, true);
             avatar.setGravity(Gravity.CENTER);
-            avatar.setBackground(ui.box(speaking ? GREEN : TILE, 16, speaking || whispering ? color : 0));
+            avatar.setBackground(ui.box(speaking ? ACTIVE : PANEL, 16, speaking || whispering ? color : 0));
             view.addView(avatar, ui.dp(30), ui.dp(30));
             ui.gap(view, 10);
             String label = peer.name + (peer.id == service.rooms.me ? "  ·  Вы" : peer.away ? "  ·  Отошёл" : "");
-            ui.fill(view, ui.oneLine(label, 15, speaking || whispering ? color : TEXT, false));
+            ui.fill(view, ui.oneLine(label, 15, speaking || whispering ? color : peer.id == service.rooms.me ? ACCENT : TEXT, false));
             if (whispering) view.addView(ui.text("Шёпот", 12, AMBER, true));
             if (speaking || whispering || peer.muted || peer.deaf) {
                 int icon = speaking || whispering ? R.drawable.wave : peer.deaf ? R.drawable.deaf : R.drawable.muted;
                 ui.gap(view, 6);
                 view.addView(ui.image(icon, color, 17), ui.dp(17), ui.dp(17));
             }
-            if (peer.id != service.rooms.me) view.setOnClickListener(v -> actions(peer));
-            return view;
         }
     }
 }

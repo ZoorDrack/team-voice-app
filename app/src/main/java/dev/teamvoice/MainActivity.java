@@ -13,6 +13,8 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
@@ -29,13 +31,16 @@ import android.widget.Toast;
 import static dev.teamvoice.Ui.*;
 
 public final class MainActivity extends Activity implements VoiceService.Listener {
-    private static final int AUDIO = 1, IMPORT = 2;
+    private static final int AUDIO = 1, IMPORT = 2, PHOTO = 3;
+    private String photoScope;
     private Ui ui;
     private SharedPreferences prefs;
     private VoiceService service;
     private LinearLayout root;
     private ScrollView login;
-    private EditText address, nickname, password;
+    private EditText address, nickname;
+    private PasswordField password;
+    private boolean wasActive;
     private TextView connect, identity, status;
     private ChannelPanel panel;
     private boolean visible;
@@ -54,6 +59,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         ui = new Ui(this);
+        if (state != null) photoScope = state.getString("photoScope");
         prefs = getSharedPreferences("voice", MODE_PRIVATE);
         root = ui.line(true);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -69,6 +75,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         }
         setContentView(root);
         login = buildLogin();
+        bindPassword();
         refresh();
         bindService(new Intent(this, VoiceService.class), binding, Context.BIND_AUTO_CREATE);
     }
@@ -100,11 +107,26 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         super.onDestroy();
     }
 
+    private void bindPassword() {
+        if (service != null && service.active()) return;
+        try { password.bind(Endpoint.parse(address.getText().toString()).scope()); }
+        catch (IllegalArgumentException invalid) { password.bind(""); }
+    }
+
+    private void updateButton() {
+        connect.setEnabled(service != null && service.ready() && password.ready());
+        connect.setAlpha(connect.isEnabled() ? 1 : .5f);
+    }
+
     @Override public void refresh() {
+        boolean busy = service != null && service.active();
+        if (busy && !wasActive) password.bind("");
+        if (!busy && wasActive) bindPassword();
+        wasActive = busy;
         if (service != null && service.rooms != null) {
             if (panel == null) {
                 root.removeAllViews();
-                panel = new ChannelPanel(ui, service, this::sound);
+                panel = new ChannelPanel(ui, service, this::sound, this::pickPhoto);
                 ui.fill(root, panel.body);
                 setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
             }
@@ -117,18 +139,17 @@ public final class MainActivity extends Activity implements VoiceService.Listene
                 root.addView(login, width, -1);
                 setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
             }
-            boolean busy = service != null && service.active();
+
             address.setEnabled(!busy);
             nickname.setEnabled(!busy);
-            password.setEnabled(!busy);
-            connect.setEnabled(service != null && service.ready());
-            connect.setAlpha(connect.isEnabled() ? 1 : .5f);
+            password.enable(!busy);
+            updateButton();
             connect.setText(busy ? "Отменить подключение" : "Подключиться");
-            connect.setCompoundDrawables(null, null, busy ? null : ui.icon(R.drawable.arrow, BG, 22), null);
+            connect.setCompoundDrawables(null, null, busy ? null : ui.icon(R.drawable.arrow, TEXT, 22), null);
             identity.setText(service == null ? "Подготовка…" : service.identityLabel);
             identity.setEnabled(!busy && service != null && !service.identityBusy);
             status.setText(service == null ? "" : service.status);
-            status.setTextColor(busy ? MINT : RED);
+            status.setTextColor(busy ? ACCENT : RED);
         }
     }
 
@@ -138,38 +159,51 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     private ScrollView buildLogin() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = ui.line(true);
-        ui.pad(page, 24, 14);
+        ui.pad(page, 20, 12);
         page.setFocusableInTouchMode(true);
         page.requestFocus();
         scroll.addView(page);
         LinearLayout top = ui.line(false);
-        ui.fill(top, ui.text("TeamVoice", 21, TEXT, true));
+        ui.brand(top);
         top.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> sound()),
                 ui.dp(46), ui.dp(46));
         ui.add(page, top, 0);
-        ui.gap(page, 8);
-        ui.add(page, ui.waveform(), 108);
         ui.gap(page, 14);
-        ui.add(page, ui.text("Подключение", 29, TEXT, true), 0);
-        ui.gap(page, 6);
-        ui.add(page, ui.text("Укажите данные сервера TeamSpeak", 15, SUB, false), 0);
-        ui.gap(page, 26);
+        LinearLayout hero = ui.line(true);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        hero.setBackground(ui.artwork.builtIn(0, 16));
+        ui.pad(hero, 18, 16);
+        TextView heading = ui.text("Подключение", 26, TEXT, true);
+        ui.shadow(heading);
+        ui.add(hero, heading, 0);
+        TextView subtitle = ui.text("Голосовой сервер TeamSpeak", 14, TEXT, false);
+        ui.shadow(subtitle);
+        ui.add(hero, subtitle, 0);
+        ui.add(page, hero, 110);
+        ui.gap(page, 22);
         address = input(page, "АДРЕС СЕРВЕРА", "voice.example.org:9987", R.drawable.server,
                 InputType.TYPE_TEXT_VARIATION_URI);
         address.setText(prefs.getString("address", ""));
         nickname = input(page, "НИКНЕЙМ", "Ваше имя", R.drawable.person, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         nickname.setFilters(new InputFilter[]{new InputFilter.LengthFilter(30)});
         nickname.setText(prefs.getString("name", ""));
-        password = input(page, "ПАРОЛЬ СЕРВЕРА", "Если требуется", R.drawable.lock,
-                InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        password.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        password.setOnEditorActionListener((v, action, key) -> {
+        ui.add(page, ui.label("ПАРОЛЬ СЕРВЕРА"), 0);
+        ui.gap(page, 7);
+        password = new PasswordField(ui, page, "Если требуется");
+        password.onReady = this::updateButton;
+        address.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable text) { bindPassword(); }
+        });
+        password.input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        password.input.setOnEditorActionListener((v, action, key) -> {
             if (action != EditorInfo.IME_ACTION_DONE) return false;
             submit();
             return true;
         });
         ui.gap(page, 6);
-        connect = ui.button("Подключиться", MINT, BG, v -> submit());
+        connect = ui.button("Подключиться", BLUE, TEXT, v -> submit());
         ui.pad(connect, 18, 15);
         ui.add(page, connect, 0);
         status = ui.text("", 14, RED, false);
@@ -178,7 +212,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         ui.add(page, status, 0);
         ui.add(page, ui.label("ИДЕНТИФИКАТОР TEAMSPEAK"), 28);
         identity = ui.oneLine("", 13, SUB, false);
-        identity.setCompoundDrawables(ui.icon(R.drawable.fingerprint, MINT, 22), null,
+        identity.setCompoundDrawables(ui.icon(R.drawable.fingerprint, ACCENT, 22), null,
                 ui.icon(R.drawable.next, SUB, 19), null);
         identity.setCompoundDrawablePadding(ui.dp(10));
         identity.setBackground(ui.touch(PANEL, 14));
@@ -208,8 +242,30 @@ public final class MainActivity extends Activity implements VoiceService.Listene
                 }).setNegativeButton("Закрыть", null).show();
     }
 
+    private void pickPhoto(String scope) {
+        photoScope = scope;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PHOTO);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putString("photoScope", photoScope);
+        super.onSaveInstanceState(out);
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PHOTO && photoScope != null) {
+            String scope = photoScope;
+            photoScope = null;
+            if (result == RESULT_OK && data != null && data.getData() != null) {
+                ui.artwork.importPhoto(scope, data.getData(), ok -> {
+                    if (isDestroyed()) return;
+                    if (ok) refresh();
+                    else notice("Не удалось открыть изображение. Выберите файл до 20 МБ.");
+                });
+            }
+        }
         if (request == IMPORT && result == RESULT_OK && data != null && data.getData() != null && service != null) {
             service.loadIdentity(data.getData());
             refresh();
@@ -217,7 +273,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void submit() {
-        if (service == null || !service.ready()) return;
+        if (service == null || !service.ready() || !password.ready()) return;
         if (service.active()) {
             service.disconnect("");
             return;
@@ -243,9 +299,8 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         }
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
         prefs.edit().putString("name", name).putString("address", host).apply();
-        String secret = password.getText().toString();
-        password.setText("");
-        service.connect(endpoint, name, secret);
+        service.connect(endpoint, name, password.take());
+        if (!service.active()) bindPassword();
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {

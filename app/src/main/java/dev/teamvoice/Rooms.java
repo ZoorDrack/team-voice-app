@@ -17,11 +17,18 @@ import java.util.Set;
 final class Rooms {
     static final class Channel {
         final long id, parent, order;
-        final String name, codec;
+        final String name, codec, banner, guid;
         final boolean locked;
         final List<Peer> peers = new ArrayList<>();
 
         Channel(long id, long parent, long order, String name, String codec, boolean locked) {
+            this(id, parent, order, name, codec, locked, "", "");
+        }
+
+        Channel(long id, long parent, long order, String name, String codec, boolean locked,
+                String banner, String guid) {
+            this.banner = banner;
+            this.guid = guid;
             this.id = id;
             this.parent = parent;
             this.order = order;
@@ -50,7 +57,7 @@ final class Rooms {
         }
     }
 
-    final String server;
+    final String server, uid, banner;
     final int me;
     final long room;
     final boolean canTalk;
@@ -60,6 +67,8 @@ final class Rooms {
 
     Rooms(JSONObject json) throws JSONException {
         server = json.getString("name");
+        uid = json.optString("uid");
+        banner = json.optString("banner");
         me = json.getInt("me");
         room = json.getLong("room");
         canTalk = json.getBoolean("canTalk");
@@ -68,7 +77,8 @@ final class Rooms {
             JSONObject c = list.getJSONObject(i);
             long id = c.getLong("id");
             channels.put(id, new Channel(id, c.getLong("parent"), c.getLong("order"),
-                    c.getString("name"), c.getString("codec"), c.getBoolean("locked")));
+                    c.getString("name"), c.getString("codec"), c.getBoolean("locked"),
+                    c.optString("banner"), c.optString("guid")));
         }
         JSONArray users = json.getJSONArray("clients");
         for (int i = 0; i < users.length(); i++) {
@@ -87,6 +97,10 @@ final class Rooms {
         final Channel channel;
         final int depth;
         Row(Channel c, int depth) { this.channel = c; this.depth = depth; }
+    }
+
+    String scope(Channel c) {
+        return "channel:" + uid + ":" + (c.guid.isEmpty() ? "id:" + c.id : "guid:" + c.guid);
     }
 
     // TeamSpeak's channel_order points to the preceding sibling, not a numeric rank.

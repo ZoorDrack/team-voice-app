@@ -41,6 +41,8 @@ public final class VoiceService extends Service {
     private final ArrayDeque<String> missed = new ArrayDeque<>();
     private IdentityStore identities;
     private JSONObject identity;
+    private PasswordStore passwords;
+    private PasswordStore.Entry pendingServer, pendingRoom;
     private PowerManager.WakeLock wake;
     private long handle;
     private boolean held;
@@ -69,6 +71,7 @@ public final class VoiceService extends Service {
         super.onCreate();
         sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
         identities = new IdentityStore(this);
+        passwords = new PasswordStore(this);
         loadIdentity(null);
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CALLS,
@@ -131,8 +134,9 @@ public final class VoiceService extends Service {
     boolean active() { return handle != 0; }
     boolean ready() { return !identityBusy && identity != null; }
 
-    void connect(Endpoint endpoint, String name, String password) {
-        if (active() || !ready()) return;
+    void connect(Endpoint endpoint, String name, PasswordStore.Entry credential) {
+        if (active() || !ready() || !endpoint.scope().equals(credential.scope)) return;
+        pendingServer = credential.remember ? credential : null;
         muted = false;
         deaf = false;
         held = false;
@@ -142,7 +146,7 @@ public final class VoiceService extends Service {
             startForegroundService(keepAlive);
             startForeground(1, notification(status));
             handle = Bridge.open(json("host", endpoint.host, "port", endpoint.port, "name", name,
-                    "password", password, "identity", identity.optString("key"),
+                    "password", credential.password, "pin", credential.pin, "identity", identity.optString("key"),
                     "muted", muted, "deaf", deaf).toString());
             if (!active()) throw new IllegalStateException();
             renewWake.run();
@@ -209,6 +213,17 @@ public final class VoiceService extends Service {
                 main.removeCallbacks(timeout);
                 Rooms updated = new Rooms(event);
                 if (rooms == null || rooms.room != updated.room) held = false;
+                if (pendingServer != null) {
+                    savePassword(pendingServer, updated.uid);
+                    pendingServer = null;
+                }
+                if (pendingRoom != null && (rooms == null || rooms.room != updated.room)) {
+                    Rooms.Channel joined = updated.channels.get(updated.room);
+                    if (joined != null && pendingRoom.scope.equals(updated.scope(joined))) {
+                        savePassword(pendingRoom, updated.uid);
+                    }
+                    pendingRoom = null;
+                }
                 rooms = updated;
                 if (whisper != null) {
                     Rooms.Peer peer = rooms.peers.get(whisper.id);
@@ -232,6 +247,7 @@ public final class VoiceService extends Service {
                 refresh();
                 break;
             case "retry":
+                pendingRoom = null;
                 if (whisper != null) cancelWhisper();
                 held = false;
                 rooms = null;
@@ -267,6 +283,7 @@ public final class VoiceService extends Service {
                         event.getString("from") + "  ·  " + event.getString("text"));
                 break;
             case "notice":
+                pendingRoom = null;
                 notice(event.getString("text"));
                 break;
         }
@@ -284,9 +301,21 @@ public final class VoiceService extends Service {
         if (rooms == null || !Bridge.command(handle, cmd.toString())) notice("Команда не отправлена");
     }
 
-    void move(long channel, String password) {
+    private void savePassword(PasswordStore.Entry entry, String serverUid) {
+        passwords.save(entry, serverUid, () -> notice("Не удалось сохранить пароль"));
+    }
+
+    void move(long channel, PasswordStore.Entry entry) {
+        if (rooms == null) return;
+        Rooms.Channel target = rooms.channels.get(channel);
+        if (target == null || (entry != null && !entry.scope.equals(rooms.scope(target)))) return;
         hold(false);
-        send(json("action", "move", "channel", channel, "password", password));
+        pendingRoom = entry != null && entry.remember ? entry : null;
+        if (!Bridge.command(handle, json("action", "move", "channel", channel,
+                "password", entry == null ? "" : entry.password).toString())) {
+            pendingRoom = null;
+            notice("Команда не отправлена");
+        }
     }
 
     void message(Rooms.Peer peer, boolean poke, String text) {
@@ -352,6 +381,7 @@ public final class VoiceService extends Service {
             audio = null;
         }
         if (active()) Bridge.close(handle);
+        pendingServer = pendingRoom = null;
         handle = 0;
         rooms = null;
         whisper = null;

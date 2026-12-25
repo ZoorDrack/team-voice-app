@@ -13,6 +13,10 @@ final class Endpoint {
         this.port = port;
     }
 
+    String scope() {
+        return "server:" + host.toLowerCase(java.util.Locale.ROOT) + ":" + port;
+    }
+
     static Endpoint parse(String input) {
         String value = input.trim();
         if (value.chars().filter(c -> c == ':').count() > 1 && !value.startsWith("[")) {

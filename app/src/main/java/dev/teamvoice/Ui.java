@@ -3,11 +3,7 @@ package dev.teamvoice;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.ColorStateList;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
-import android.graphics.Paint;
-import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -27,14 +23,17 @@ import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 
 final class Ui {
-    static final int BG = 0xff0c111d, PANEL = 0xff161e2e, TILE = 0xff202c40;
-    static final int LINE = 0xff2b384e, TEXT = 0xfff2f6ff, SUB = 0xffa3b1c7;
-    static final int MINT = 0xff5de2cc, GREEN = 0xff143b3e, RED = 0xffff8e96, AMBER = 0xffffc375;
+    static final int BG = 0xff2b3449, PANEL = 0xff192135, TILE = 0xff35425b;
+    static final int LINE = 0xff455371, TEXT = 0xfff5f8ff, SUB = 0xffb9c7df;
+    static final int ACCENT = 0xff66baff, BLUE = 0xff136be3, ACTIVE = 0xff173e68;
+    static final int RED = 0xffff8e96, AMBER = 0xffffc375;
 
     final Activity activity;
+    final Artwork artwork;
     final float density;
     Ui(Activity activity) {
         this.activity = activity;
+        artwork = new Artwork(activity);
         density = activity.getResources().getDisplayMetrics().density;
     }
 
@@ -144,7 +143,7 @@ final class Ui {
         input.setTextSize(16);
         input.setMinHeight(dp(56));
         StateListDrawable shape = new StateListDrawable();
-        shape.addState(new int[]{android.R.attr.state_focused}, box(PANEL, 14, MINT));
+        shape.addState(new int[]{android.R.attr.state_focused}, box(PANEL, 14, ACCENT));
         shape.addState(new int[]{}, box(PANEL, 14, LINE));
         input.setBackground(shape);
         input.setCompoundDrawables(icon(res, SUB, 21), null, null, null);
@@ -163,38 +162,13 @@ final class Ui {
         return dialog;
     }
 
-    View waveform() {
-        return new View(activity) {
-            final Paint bars = new Paint(Paint.ANTI_ALIAS_FLAG);
-            final Drawable mark = icon(R.drawable.wave, BG, 42);
+    void brand(LinearLayout bar) {
+        bar.addView(image(R.drawable.wave, ACCENT, 23), dp(23), dp(23));
+        gap(bar, 9);
+        fill(bar, text("TeamVoice", 19, TEXT, true));
+    }
 
-            Shader gradient;
-            @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-                gradient = new LinearGradient(0, 0, width, 0,
-                        new int[]{0x004ed3cf, 0xff43d3bd, 0xff90a0fc, 0x0090a0fc},
-                        null, Shader.TileMode.CLAMP);
-            }
-
-            @Override protected void onDraw(Canvas canvas) {
-                float x = getWidth() / 2f, y = getHeight() / 2f;
-                bars.setShader(gradient);
-                bars.setStrokeCap(Paint.Cap.ROUND);
-                bars.setStrokeWidth(dp(3));
-                for (int i = 0; i * dp(7) < x - dp(52); i++) {
-                    float h = density * (3 + 19 * (float) Math.pow(Math.cos(i * .42), 4)
-                            + 8 * (float) Math.pow(Math.sin(i * .67), 2));
-                    float offset = dp(52) + i * dp(7);
-                    canvas.drawLine(x - offset, y - h, x - offset, y + h, bars);
-                    canvas.drawLine(x + offset, y - h, x + offset, y + h, bars);
-                }
-                bars.setShader(null);
-                bars.setColor(GREEN);
-                canvas.drawCircle(x, y, dp(45), bars);
-                bars.setColor(MINT);
-                canvas.drawCircle(x, y, dp(36), bars);
-                canvas.translate(x - dp(21), y - dp(21));
-                mark.draw(canvas);
-            }
-        };
+    void shadow(TextView text) {
+        text.setShadowLayer(dp(4), 0, dp(1), 0xff000712);
     }
 }

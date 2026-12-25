@@ -27,12 +27,12 @@ final class IdentityStore {
         prefs = context.getSharedPreferences("identity", Context.MODE_PRIVATE);
     }
 
-    private SecretKey key() throws Exception {
+    static synchronized SecretKey key(String alias) throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        if (store.containsAlias(ALIAS)) return (SecretKey) store.getKey(ALIAS, null);
+        if (store.containsAlias(alias)) return (SecretKey) store.getKey(alias, null);
         KeyGenerator generator = KeyGenerator.getInstance("AES", "AndroidKeyStore");
-        generator.init(new KeyGenParameterSpec.Builder(ALIAS,
+        generator.init(new KeyGenParameterSpec.Builder(alias,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
@@ -43,7 +43,7 @@ final class IdentityStore {
         String saved = prefs.getString("data", null);
         if (saved == null) return replace("");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, key(),
+        cipher.init(Cipher.DECRYPT_MODE, key(ALIAS),
                 new GCMParameterSpec(128, Base64.decode(prefs.getString("iv", ""), Base64.NO_WRAP)));
         byte[] clear = cipher.doFinal(Base64.decode(saved, Base64.NO_WRAP));
         return new JSONObject(new String(clear, StandardCharsets.UTF_8));
@@ -51,7 +51,7 @@ final class IdentityStore {
 
     synchronized void save(JSONObject identity) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key());
+        cipher.init(Cipher.ENCRYPT_MODE, key(ALIAS));
         byte[] data = cipher.doFinal(identity.toString().getBytes(StandardCharsets.UTF_8));
         if (!prefs.edit().putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                 .putString("data", Base64.encodeToString(data, Base64.NO_WRAP)).commit()) {
