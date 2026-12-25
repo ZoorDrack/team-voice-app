@@ -83,7 +83,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void openAlert() {
-        if (service == null || panel == null || !getIntent().hasExtra(CallAlerts.SESSION)) return;
+        if (!visible || service == null || panel == null || !getIntent().hasExtra(CallAlerts.SESSION)) return;
         Intent intent = getIntent();
         if (service.sessionId.equals(intent.getStringExtra(CallAlerts.SESSION))) {
             panel.showChat(intent.getLongExtra(CallAlerts.CHAT, -1));
@@ -415,6 +415,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         var key = ui.field("Ключ TeamSpeak", R.drawable.fingerprint,
                 android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         key.setSingleLine(false);
+        key.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
         key.setMaxLines(5);
         key.setSaveEnabled(false);
         key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);

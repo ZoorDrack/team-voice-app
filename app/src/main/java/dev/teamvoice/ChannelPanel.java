@@ -28,13 +28,13 @@ final class ChannelPanel {
     private final VoiceService service;
     private final Consumer<String> pickPhoto;
     private final LinearLayout serverCard;
-    private final TextView title, summary, destination, talk;
+    private final TextView title, summary, destination, talk, whisperHint;
     private final ImageView mic, sound, cancel;
     private final FrameLayout profile;
     private int micState;
     private final ListView list;
     private final ChatPanel chat;
-    private final LinearLayout destinationRow;
+    private final LinearLayout destinationRow, recipient;
     private final View tabGap;
     private final TreeAdapter adapter = new TreeAdapter();
     private final Set<Long> collapsed = new HashSet<>();
@@ -108,15 +108,23 @@ final class ChannelPanel {
         ui.pad(dock, 16, 8);
         LinearLayout row = destinationRow = ui.line(false);
         destination = ui.oneLine("", 15, TEXT, true);
-        ui.fill(row, destination);
+        recipient = ui.line(true);
+        ui.add(recipient, destination, 0);
+        whisperHint = ui.oneLine("Удерживайте для шёпота", 13, TEXT, false);
+        ui.add(recipient, whisperHint, 0);
+        ui.fill(row, recipient);
+        ui.gap(row, 6);
         cancel = ui.action(R.drawable.close, "Завершить шёпот", AMBER, v -> service.cancelWhisper());
         row.addView(cancel, ui.dp(40), ui.dp(40));
-        ui.add(dock, row, 38);
+        row.setMinimumHeight(ui.dp(42));
+        row.setPadding(0, 0, 0, ui.dp(6));
+        ui.add(dock, row, 0);
         talk = ui.button("", BLUE, TEXT, v -> {
             if (service.muted || service.deaf) service.mute(false, false);
         });
-        talk.setOnTouchListener((v, event) -> {
-            if (service.muted || service.deaf || !pushMode()) return false;
+        View.OnTouchListener hold = (v, event) -> {
+            if (service.muted || service.deaf) return false;
+            if (v == recipient && (service.whisper == null || pushMode())) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     service.hold(true);
@@ -132,8 +140,11 @@ final class ChannelPanel {
                     break;
             }
             return true;
-        });
+        };
+        talk.setOnTouchListener(hold);
+        recipient.setOnTouchListener(hold);
         talk.setTextSize(15);
+        talk.setMinHeight(ui.dp(62));
         LinearLayout.LayoutParams talkSize = new LinearLayout.LayoutParams(-1, -2);
         talkSize.setMargins(0, ui.dp(8), 0, ui.dp(6));
         dock.addView(talk, talkSize);
@@ -232,7 +243,7 @@ final class ChannelPanel {
     }
 
     private boolean pushMode() {
-        return service.whisper != null || service.sound.mode == VoiceGate.PTT;
+        return service.sound.mode == VoiceGate.PTT;
     }
 
     private String talkRestriction() {
@@ -247,9 +258,13 @@ final class ChannelPanel {
         Rooms.Channel room = rooms.channels.get(rooms.room);
         boolean whisper = service.whisper != null;
         // Whisper always requires a deliberate press, even with voice activation.
-        boolean restricted = !pushMode() && !service.muted && !service.deaf
+        boolean restricted = !whisper && !pushMode() && !service.muted && !service.deaf
                 && (!rooms.canTalk || (room != null && !room.supported()));
         talk.setVisibility(pushMode() ? View.VISIBLE : View.GONE);
+        boolean holdRecipient = whisper && !pushMode();
+        whisperHint.setVisibility(holdRecipient ? View.VISIBLE : View.GONE);
+        recipient.setBackground(holdRecipient ? ui.touch(PANEL, 18) : null);
+        ui.pad(recipient, holdRecipient ? 16 : 0, holdRecipient ? 9 : 0);
         destinationRow.setVisibility(whisper || restricted ? View.VISIBLE : View.GONE);
         String text = room == null ? "Вход в канал…" : room.name;
         if (whisper) text = "Шёпот  ·  " + service.whisper.name;
@@ -323,6 +338,12 @@ final class ChannelPanel {
                     state == 1 ? RED : state == 2 ? PANEL : TEXT, 24));
             mic.setBackground(ui.touch(state == 1 ? 0xff532e40 : state == 2 ? 0xff46e5a1 : TILE, 24));
             mic.setActivated(state == 2);
+        }
+        if (whisperHint.isShown()) {
+            String hint = service.deaf || service.muted ? "Включите звук и микрофон"
+                    : !engine.route.allowed ? talkRestriction()
+                    : engine.sending ? "Вы шепчете" : "Удерживайте для шёпота";
+            if (!hint.contentEquals(whisperHint.getText())) whisperHint.setText(hint);
         }
         if (talk.getVisibility() == View.GONE) return;
         int color = service.whisper == null ? BLUE : AMBER;

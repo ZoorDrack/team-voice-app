@@ -74,6 +74,18 @@ public class ScreenTest {
             View root = activity.findViewById(android.R.id.content);
             assertNotNull(find(root, "Мои серверы"));
             render(root, "empty");
+            await(() -> find(root, session.identityLabel) != null);
+            find(root, session.identityLabel).performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            var paste = ShadowAlertDialog.getLatestAlertDialog();
+            var secret = (EditText) find(paste.getWindow().getDecorView(), "Ключ TeamSpeak");
+            assertNotNull(secret.getTransformationMethod());
+            assertFalse(secret.isSaveEnabled());
+            secret.setText("[Identity]\nidentity=example");
+            assertTrue(secret.getText().toString().contains("\n"));
+            paste.dismiss();
+            await(() -> secret.length() == 0);
             find(root, "Добавить сервер").performClick();
             assertTrue(find(root, "Сохранить и войти").isEnabled());
             assertFalse(((CheckBox) find(root, "Запомнить пароль")).isChecked());
@@ -136,12 +148,13 @@ public class ScreenTest {
                 {"id":5,"parent":0,"order":4,"name":"Таверна","locked":false,"codec":"OpusVoice"},
                 {"id":6,"parent":0,"order":5,"name":"Флудилка","locked":false,"codec":"OpusVoice"}],
                 "clients":[
-                {"id":1,"db":10,"channel":1,"name":"Саша","badges":"overwolf=0:badges=0005232e-538e-4cb2-93b6-d7d83e873829","icons":[{"id":300,"name":"Server Admin"}],"muted":true,"deaf":false,"away":false},
+                {"id":1,"db":10,"channel":1,"name":"Саша","badges":"overwolf=0:badges=0005232e-538e-4cb2-93b6-d7d83e873829","icons":[{"id":300,"name":"Server Admin"}],"muted":false,"deaf":false,"away":false},
                 {"id":3,"db":30,"channel":1,"name":"Феликс","avatar":"demo-avatar","muted":false,"deaf":false,"away":true,"awayText":"На обеде"},
                 {"id":2,"db":20,"channel":1,"name":"Кирилл","muted":false,"deaf":false,"away":false}]}
                 """));
             session.audio = new AudioEngine(activity, 0, message -> fail(message));
             session.audio.route = new AudioEngine.Route(0, 1, true, false, false);
+            session.muted = true;
             session.speakers.add(2);
             for (int i = 0; i < 36; i++) session.network.accept(new JSONObject()
                     .put("incoming", i == 17 ? 1.4 : 0).put("outgoing", 0)
@@ -162,6 +175,14 @@ public class ScreenTest {
                     + "<path d='M6 13L10 17L18 8' fill='none' stroke='white' stroke-width='2'/></svg>").getBytes());
             assertNotEquals(0, badge.getPixel(36, 36));
             new ImageCache(activity).write("ts-badge:" + uuid, badge);
+            var source = new java.io.ByteArrayOutputStream();
+            Bitmap.createBitmap(640, 512, Bitmap.Config.ARGB_8888)
+                    .compress(Bitmap.CompressFormat.PNG, 100, source);
+            byte[] jpeg = Artwork.profileImage(new java.io.ByteArrayInputStream(source.toByteArray()));
+            assertTrue(jpeg.length <= 16384);
+            var resized = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
+            assertEquals(128, resized.getWidth());
+            assertEquals(128, resized.getHeight());
             ChannelPanel panel = new ChannelPanel(new Ui(activity), session, () -> {}, scope -> {});
             activity.setContentView(panel.body);
             panel.refresh();
@@ -180,12 +201,19 @@ public class ScreenTest {
             }
             assertTrue("AFK badge must contain readable text", whiteLetter);
             render(panel.body, "channels");
+            session.muted = false;
+            panel.refresh();
+            render(panel.body, "channelsLive");
             ListView tree = (ListView) panel.body.getChildAt(2);
             assertEquals(9, tree.getCount());
             assertNotNull(find(tree, "Отошёл · На обеде"));
             int heightWithButton = tree.getHeight();
             View talk = find(panel.body, "Удерживайте, чтобы говорить");
             assertTrue(talk.isShown());
+            View dock = find(panel.body, "Управление голосом");
+            assertEquals(talk.getWidth(), dock.getWidth());
+            assertEquals(talk.getHeight(), dock.getHeight());
+            assertTrue(talk.getBottom() < dock.getTop());
             View exit = find(panel.body, "Отключиться");
             assertSame(panel.body.getChildAt(0), exit.getParent());
             assertTrue(exit.isClickable());
@@ -249,6 +277,7 @@ public class ScreenTest {
             panel.refresh();
             assertNotNull(find(panel.body, "Шёпот  ·  Кирилл"));
             assertTrue(find(panel.body, "Удерживайте для шёпота").isShown());
+            assertEquals(View.GONE, talk.getVisibility());
             session.whisper = null;
             session.muted = true;
             panel.refresh();
@@ -330,7 +359,13 @@ public class ScreenTest {
             prefs.edit().putInt("mode", VoiceGate.VOICE).apply();
             service.sound = new SoundSettings(prefs);
             panel.refresh();
+            org.robolectric.util.ReflectionHelpers.setField(service.audio, "speechUntil", Long.MAX_VALUE);
+            panel.meter();
+            assertTrue(find(panel.body, "Выключить микрофон").isActivated());
             render(panel.body, "voiceChat");
+            org.robolectric.util.ReflectionHelpers.setField(service.audio, "speechUntil", 0L);
+            panel.meter();
+            assertFalse(find(panel.body, "Выключить микрофон").isActivated());
             find(panel.body, "История чата").performClick();
             var history = ShadowAlertDialog.getLatestAlertDialog();
             var content = history.getWindow().getDecorView();

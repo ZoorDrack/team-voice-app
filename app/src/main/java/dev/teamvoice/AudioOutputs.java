@@ -45,29 +45,27 @@ final class AudioOutputs extends AudioDeviceCallback {
         if (Build.VERSION.SDK_INT >= 31) return manager.getAvailableCommunicationDevices();
         List<AudioDeviceInfo> result = new ArrayList<>();
         for (AudioDeviceInfo d : manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            switch (d.getType()) {
-                case TYPE_BUILTIN_SPEAKER, TYPE_BUILTIN_EARPIECE, TYPE_WIRED_HEADSET,
-                     TYPE_WIRED_HEADPHONES, TYPE_USB_HEADSET, TYPE_USB_DEVICE, TYPE_BLUETOOTH_SCO -> result.add(d);
-            }
+            int type = d.getType();
+            if (type == TYPE_BUILTIN_SPEAKER || type == TYPE_BUILTIN_EARPIECE
+                    || type == TYPE_WIRED_HEADSET || type == TYPE_WIRED_HEADPHONES
+                    || type == TYPE_USB_HEADSET || type == TYPE_USB_DEVICE
+                    || type == TYPE_BLUETOOTH_SCO) result.add(d);
         }
         return result;
     }
 
     private static String key(AudioDeviceInfo d) {
-        return switch (d.getType()) {
-            case TYPE_BUILTIN_SPEAKER -> "speaker";
-            case TYPE_BUILTIN_EARPIECE -> "phone";
-            default -> d.getType() + "/" + d.getId() + "/" + d.getProductName();
-        };
+        if (d.getType() == TYPE_BUILTIN_SPEAKER) return "speaker";
+        if (d.getType() == TYPE_BUILTIN_EARPIECE) return "phone";
+        return d.getType() + "/" + d.getId() + "/" + d.getProductName();
     }
 
     private static String label(AudioDeviceInfo d) {
-        return switch (d.getType()) {
-            case TYPE_BUILTIN_SPEAKER -> "Динамик";
-            case TYPE_BUILTIN_EARPIECE -> "Телефон";
-            case TYPE_WIRED_HEADSET, TYPE_WIRED_HEADPHONES -> "Проводные наушники";
-            default -> d.getProductName().toString();
-        };
+        if (d.getType() == TYPE_BUILTIN_SPEAKER) return "Динамик";
+        if (d.getType() == TYPE_BUILTIN_EARPIECE) return "Телефон";
+        if (d.getType() == TYPE_WIRED_HEADSET || d.getType() == TYPE_WIRED_HEADPHONES)
+            return "Проводные наушники";
+        return d.getProductName().toString();
     }
 
     private static int icon(int type) {

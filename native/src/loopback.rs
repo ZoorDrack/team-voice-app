@@ -365,6 +365,14 @@ fn ts6_loopback() {
             .unwrap()["avatar"]
             .as_str()
             .unwrap();
+        listener.wait_for(|v| {
+            v["type"] == "state"
+                && v["clients"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["id"] == id && c["avatar"] == key && c["away"] == true)
+        });
         sender
             .0
             .commands

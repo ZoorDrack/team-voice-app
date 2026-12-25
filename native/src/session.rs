@@ -497,10 +497,9 @@ impl Session {
                             files.push(avatars::read(key, file));
                         }
                     }
-                    StreamItem::FileUpload(handle, file) => {
-                        if upload.as_ref().is_some_and(|u| u.handle == handle) {
-                            writes.push(upload.take().unwrap().write(file));
-                        }
+                    StreamItem::FileUpload(handle, file)
+                        if upload.as_ref().is_some_and(|u| u.handle == handle) => {
+                        writes.push(upload.take().unwrap().write(file));
                     }
                     StreamItem::FiletransferFailed(handle, _error) => {
                         if upload.as_ref().is_some_and(|u| u.handle == handle) {
