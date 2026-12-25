@@ -12,7 +12,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ProgressBar;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -30,7 +30,8 @@ final class ChannelPanel {
     private final LinearLayout serverCard;
     private final TextView title, summary, destination, talk;
     private final ImageView mic, sound, cancel;
-    private final ProgressBar level;
+    private final FrameLayout profile;
+    private int micState;
     private final ListView list;
     private final ChatPanel chat;
     private final LinearLayout destinationRow;
@@ -55,13 +56,6 @@ final class ChannelPanel {
         ui.gap(top, 6);
         mic = ui.action(R.drawable.mic, "Микрофон", TEXT, v -> service.mute(!service.muted, service.deaf));
         sound = ui.action(R.drawable.headset, "Наушники", TEXT, v -> service.mute(service.muted, !service.deaf));
-        top.addView(mic, ui.dp(46), ui.dp(46));
-        ui.gap(top, 5);
-        top.addView(sound, ui.dp(46), ui.dp(46));
-        ui.gap(top, 5);
-        top.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> settings.run()),
-                ui.dp(46), ui.dp(46));
-        ui.gap(top, 8);
         ImageView leave = ui.action(R.drawable.exit, "Отключиться", RED, v -> service.disconnect(""));
         leave.setBackground(ui.touch(0xff432736, 15));
         top.addView(leave, ui.dp(46), ui.dp(46));
@@ -94,12 +88,12 @@ final class ChannelPanel {
         edit.setBackground(ui.touch(0x80111d33, 12));
         serverCard.addView(edit, ui.dp(44), ui.dp(44));
         serverCard.setOnLongClickListener(v -> { editServer(); return true; });
-        ui.add(header, serverCard, 78);
-        tabGap = new View(ui.activity);
-        ui.add(header, tabGap, 10);
         chat = new ChatPanel(ui, service.chats, service::chat, this::toggleChat);
         chat.onHistory(current -> HistoryDialog.show(ui, service, current));
         ui.add(header, chat.tabs, 45);
+        tabGap = new View(ui.activity);
+        ui.add(header, tabGap, 10);
+        ui.add(header, serverCard, 78);
         ui.add(body, header, 0);
         list = new ListView(ui.activity);
         list.setDivider(null);
@@ -110,18 +104,14 @@ final class ChannelPanel {
         ui.fill(body, chat.body);
 
         LinearLayout dock = ui.line(true);
-        dock.setBackgroundColor(PANEL);
-        ui.pad(dock, 14, 8);
+
+        ui.pad(dock, 16, 8);
         LinearLayout row = destinationRow = ui.line(false);
         destination = ui.oneLine("", 15, TEXT, true);
         ui.fill(row, destination);
         cancel = ui.action(R.drawable.close, "Завершить шёпот", AMBER, v -> service.cancelWhisper());
         row.addView(cancel, ui.dp(40), ui.dp(40));
         ui.add(dock, row, 38);
-        level = new ProgressBar(ui.activity, null, android.R.attr.progressBarStyleHorizontal);
-        level.setMax(70);
-        level.setContentDescription("Уровень микрофона");
-        ui.add(dock, level, 10);
         talk = ui.button("", BLUE, TEXT, v -> {
             if (service.muted || service.deaf) service.mute(false, false);
         });
@@ -147,7 +137,36 @@ final class ChannelPanel {
         LinearLayout.LayoutParams talkSize = new LinearLayout.LayoutParams(-1, -2);
         talkSize.setMargins(0, ui.dp(8), 0, ui.dp(6));
         dock.addView(talk, talkSize);
+        LinearLayout island = ui.line(false);
+        island.setContentDescription("Управление голосом");
+        island.setBackground(ui.box(PANEL, 36, 0));
+        island.setBaselineAligned(false);
+        ui.pad(island, 5, 7);
+        slot(island, mic);
+        slot(island, sound);
+        slot(island, ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> settings.run()));
+        profile = new FrameLayout(ui.activity);
+        profile.setContentDescription("Профиль");
+        profile.setOnClickListener(v -> showProfile());
+        profile.setFocusable(true);
+        slot(island, profile);
+        ui.add(dock, island, 62);
         ui.add(body, dock, 0);
+    }
+
+    private void slot(LinearLayout island, View action) {
+        FrameLayout cell = new FrameLayout(ui.activity);
+        action.setBackground(ui.touch(TILE, 24));
+        cell.addView(action, new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.CENTER));
+        ui.fill(island, cell);
+    }
+
+    private void showProfile() {
+        Rooms.Peer me = service.rooms.peers.get(service.rooms.me);
+        if (me == null) return;
+        new AlertDialog.Builder(ui.activity).setTitle(me.name)
+                .setMessage(me.away ? "Отошёл " + me.awayText : "В сети")
+                .setPositiveButton("Закрыть", null).show();
     }
 
     boolean closeChat() { return chat.close(); }
@@ -175,11 +194,10 @@ final class ChannelPanel {
         Rooms.Channel room = rooms.channels.get(rooms.room);
         boolean whisper = service.whisper != null;
         // Whisper always requires a deliberate press, even with voice activation.
-        boolean automatic = service.sound.mode == VoiceGate.VOICE && !whisper;
-        boolean restricted = automatic && !service.muted && !service.deaf
+        boolean restricted = !pushMode() && !service.muted && !service.deaf
                 && (!rooms.canTalk || (room != null && !room.supported()));
-        talk.setVisibility(automatic ? View.GONE : View.VISIBLE);
-        destinationRow.setVisibility(chat.open() && !whisper && !restricted ? View.GONE : View.VISIBLE);
+        talk.setVisibility(pushMode() ? View.VISIBLE : View.GONE);
+        destinationRow.setVisibility(whisper || restricted ? View.VISIBLE : View.GONE);
         String text = room == null ? "Вход в канал…" : room.name;
         if (whisper) text = "Шёпот  ·  " + service.whisper.name;
         else if (restricted) text = talkRestriction() + "  ·  " + text;
@@ -207,10 +225,18 @@ final class ChannelPanel {
         int currentIndex = adapter.rebuild();
         if (moved && currentIndex >= 0) list.setSelection(Math.max(0, currentIndex - 1));
         updateDock();
-        mic.setImageDrawable(ui.icon(service.muted ? R.drawable.muted : R.drawable.mic, service.muted ? RED : TEXT, 24));
-        mic.setContentDescription(service.muted ? "Включить микрофон" : "Выключить микрофон");
+        Rooms.Peer me = rooms.peers.get(rooms.me);
+        profile.removeAllViews();
+        if (me != null) {
+            var avatar = new AvatarView(ui, service, me, false, TEXT);
+            var position = new FrameLayout.LayoutParams(ui.dp(40), ui.dp(36));
+            position.setMargins(ui.dp(8), ui.dp(8), 0, 0);
+            profile.addView(avatar, position);
+        }
+        sound.setBackground(ui.touch(service.deaf ? 0xff532e40 : TILE, 24));
         sound.setImageDrawable(ui.icon(service.deaf ? R.drawable.deaf : R.drawable.headset, service.deaf ? RED : TEXT, 24));
         sound.setContentDescription(service.deaf ? "Включить звук" : "Выключить звук");
+        mic.setContentDescription(service.muted ? "Включить микрофон" : "Выключить микрофон");
         meter();
     }
 
@@ -236,7 +262,15 @@ final class ChannelPanel {
             lastSpeakers = new HashSet<>(speaking);
             adapter.updateSpeakers(before);
         }
-        level.setProgress(service.muted || service.deaf ? 0 : Math.max(0, engine.level + 70));
+        int state = service.muted || service.deaf ? 1 :
+                engine.route.allowed && engine.speechDetected() ? 2 : 3;
+        if (state != micState) {
+            micState = state;
+            mic.setImageDrawable(ui.icon(state == 1 ? R.drawable.muted : R.drawable.mic,
+                    state == 1 ? RED : state == 2 ? PANEL : TEXT, 24));
+            mic.setBackground(ui.touch(state == 1 ? 0xff532e40 : state == 2 ? 0xff46e5a1 : TILE, 24));
+            mic.setActivated(state == 2);
+        }
         if (talk.getVisibility() == View.GONE) return;
         int color = service.whisper == null ? BLUE : AMBER;
         String caption;
@@ -249,15 +283,12 @@ final class ChannelPanel {
         } else if (engine.sending) {
             color = ACTIVE;
             caption = service.whisper == null ? "Вы говорите" : "Вы шепчете";
-        } else if (pushMode()) {
-            caption = service.whisper == null ? "Удерживайте, чтобы говорить" : "Удерживайте для шёпота";
         } else {
-            color = TILE;
-            caption = "Открытый микрофон";
+            caption = service.whisper == null ? "Удерживайте, чтобы говорить" : "Удерживайте для шёпота";
         }
         if (buttonColor != color) {
             buttonColor = color;
-            talk.setBackground(ui.touch(color, 15));
+            talk.setBackground(ui.touch(color, 36));
             talk.setTextColor(color == AMBER ? PANEL : color == ACTIVE ? ACCENT : TEXT);
         }
         if (!caption.contentEquals(talk.getText())) talk.setText(caption);
@@ -420,6 +451,7 @@ final class ChannelPanel {
             view.setBackground(ui.touch(peer.id == service.rooms.me ? 0x504575ac : BG, 12));
             view.setPadding(ui.dp(16 + 14 * Math.min(row.depth, 5)), ui.dp(6), ui.dp(14), ui.dp(6));
             if (peer.id != service.rooms.me) view.setOnClickListener(v -> actions(peer));
+            else view.setOnClickListener(v -> showProfile());
             fillUser(view, peer);
             return view;
         }
@@ -434,10 +466,9 @@ final class ChannelPanel {
             String label = peer.name + (peer.id == service.rooms.me ? "  ·  Вы" : "");
             ui.fill(view, ui.oneLine(label, 15, speaking || whispering ? color : peer.id == service.rooms.me ? ACCENT : TEXT, false));
             if (whispering) view.addView(ui.text("Шёпот", 12, AMBER, true));
-            if (speaking || whispering || peer.muted || peer.deaf) {
-                int icon = speaking || whispering ? R.drawable.wave : peer.deaf ? R.drawable.deaf : R.drawable.muted;
+            if (peer.deaf) {
                 ui.gap(view, 6);
-                view.addView(ui.image(icon, color, 17), ui.dp(17), ui.dp(17));
+                view.addView(ui.image(R.drawable.deaf, RED, 17), ui.dp(17), ui.dp(17));
             }
         }
     }

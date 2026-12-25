@@ -50,7 +50,11 @@ final class AudioEngine {
     private volatile boolean running, hasFocus;
     volatile Route route = new Route(0, 0, false, true, false);
     volatile boolean sending;
-    volatile int level = -96;
+    private volatile long speechUntil;
+
+    boolean speechDetected() {
+        return android.os.SystemClock.elapsedRealtime() < speechUntil;
+    }
 
     AudioEngine(Context context, long handle, Consumer<String> failure) {
         this.handle = handle;
@@ -139,7 +143,7 @@ final class AudioEngine {
                     if (input.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
                         input.stop();
                         gate = new VoiceGate();
-                        level = -96;
+                        speechUntil = 0;
                         if (sending) Bridge.capture(handle, pcm, -1, 0);
                         sending = false;
                     }
@@ -172,7 +176,8 @@ final class AudioEngine {
                 boolean open = gate.accept(pcm, config.gain / 100f, config.mode, config.threshold,
                         hasFocus && stable && before.allowed && target.allowed && !target.deaf,
                         target.peer != 0, before.held && target.held);
-                level = gate.level;
+                if (gate.level >= config.threshold)
+                    speechUntil = android.os.SystemClock.elapsedRealtime() + 300;
                 if (open || sending) {
                     Bridge.capture(handle, pcm, open ? target.peer : -1, target.context);
                 }

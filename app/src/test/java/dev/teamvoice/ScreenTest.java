@@ -145,7 +145,15 @@ public class ScreenTest {
             render(panel.body, "voiceChannels");
             assertEquals(View.GONE, talk.getVisibility());
             assertTrue(tree.getHeight() >= heightWithButton + talk.getHeight());
-            assertTrue(find(panel.body, "Уровень микрофона").isShown());
+            assertNull(find(panel.body, "Уровень микрофона"));
+            assertTrue(find(panel.body, "Профиль").isShown());
+            prefs.edit().putInt("mode", VoiceGate.OPEN).apply();
+            session.sound = new SoundSettings(prefs);
+            panel.refresh();
+            assertEquals(View.GONE, talk.getVisibility());
+            prefs.edit().putInt("mode", VoiceGate.VOICE).apply();
+            session.sound = new SoundSettings(prefs);
+            panel.refresh();
             assertTrue(exit.isShown());
             find(panel.body, "Статус подключения").performClick();
             var dialogStats = ShadowAlertDialog.getLatestAlertDialog();
@@ -193,7 +201,7 @@ public class ScreenTest {
                  "clients":[]}
                 """));
             panel.refresh();
-            find(panel.body, "Чат комнаты").performClick();
+            find(panel.body, "Комната").performClick();
             assertTrue(find(panel.body, "Нет права говорить  ·  Лобби").isShown());
             assertEquals(View.GONE, talk.getVisibility());
             session.muted = true;
@@ -201,7 +209,7 @@ public class ScreenTest {
             render(panel.body, "emptyChat");
             assertNull(find(panel.body, "Нет права говорить  ·  Лобби"));
             assertCentered(panel.body, "Пока нет сообщений");
-            find(panel.body, "Чат сервера").performClick();
+            find(panel.body, "Сервер").performClick();
             render(panel.body, "emptyServerChat");
             assertCentered(panel.body, "Пока нет сообщений");
         }
@@ -233,8 +241,12 @@ public class ScreenTest {
             activity.setContentView(panel.body);
             panel.refresh();
             render(panel.body, "chatTabs");
-            for (String title : new String[]{"Каналы", "Чат комнаты", "Чат сервера"}) {
+            int tabY = screenTop(find(panel.body, "Каналы"));
+            int tabWidth = find(panel.body, "Каналы").getWidth();
+            assertTrue(screenTop(find(panel.body, "Орбита")) > tabY);
+            for (String title : new String[]{"Каналы", "Комната", "Сервер"}) {
                 var button = (android.view.ViewGroup) find(panel.body, title);
+                assertEquals(tabWidth, button.getWidth(), 1);
                 var label = (TextView) button.getChildAt(0);
                 assertEquals(title, label.getText().toString());
                 assertTrue(title, label.getWidth() > 90 && label.getHeight() >= 32);
@@ -247,8 +259,9 @@ public class ScreenTest {
                 }
                 assertTrue(title + " must be visible", pixels > 50);
             }
-            find(panel.body, "Чат комнаты").performClick();
+            find(panel.body, "Комната").performClick();
             render(panel.body, "roomChat");
+            assertEquals(tabY, screenTop(find(panel.body, "Каналы")));
             assertTrue(find(panel.body, "Собираемся на станции?").getWidth() > 200);
             assertNull(find(panel.body, "Кто сегодня в игре?"));
             View talk = find(panel.body, "Удерживайте, чтобы говорить");
@@ -280,13 +293,13 @@ public class ScreenTest {
             panel.refresh();
             assertTrue(talk.isShown());
             field.setText("Привет");
-            find(panel.body, "Чат сервера").performClick();
+            find(panel.body, "Сервер").performClick();
             render(panel.body, "serverChat");
             assertNotNull(find(panel.body, "Кто сегодня в игре?"));
             assertNull(find(panel.body, "Собираемся на станции?"));
             assertEquals("", field.getText().toString());
             assertEquals(0, log.conversation(0).unread);
-            find(panel.body, "Чат комнаты").performClick();
+            find(panel.body, "Комната").performClick();
             assertEquals("Привет", field.getText().toString());
             assertTrue(panel.closeChat());
             assertFalse(panel.closeChat());
@@ -297,11 +310,11 @@ public class ScreenTest {
                 return true;
             }, shown -> {});
             chat.bind(service.rooms);
-            find(chat.tabs, "Чат комнаты").performClick();
+            find(chat.tabs, "Комната").performClick();
             find(chat.body, "Отправить").performClick();
             assertEquals("Привет", log.conversation(7).messages.get(3).text);
             assertEquals("", log.conversation(7).draft);
-            find(chat.tabs, "Чат сервера").performClick();
+            find(chat.tabs, "Сервер").performClick();
             EditText server = (EditText) find(chat.body, "Сообщение серверу");
             server.setText("Добрый вечер");
             find(chat.body, "Отправить").performClick();
@@ -309,7 +322,7 @@ public class ScreenTest {
             render(chat.body, "failedChat");
             find(chat.body, "Нет прав · Вернуть текст").performClick();
             assertEquals("Добрый вечер", server.getText().toString());
-            find(chat.tabs, "Чат комнаты").performClick();
+            find(chat.tabs, "Комната").performClick();
             server.setText("Только участникам");
             chat.bind(new Rooms(new JSONObject("""
                 {"name":"Орбита","uid":"test","me":1,"room":8,"canTalk":true,"channels":[],"clients":[]}
@@ -317,12 +330,18 @@ public class ScreenTest {
             assertFalse(chat.open());
             assertEquals("Только участникам", log.conversation(7).draft);
             assertEquals("", log.conversation(8).draft);
-            find(chat.tabs, "Чат сервера").performClick();
+            find(chat.tabs, "Сервер").performClick();
             log.clear();
             chat.bind(service.rooms);
             assertFalse(chat.open());
             assertEquals("", server.getText().toString());
         }
+    }
+
+    private static int screenTop(View view) {
+        int[] location = new int[2];
+        view.getLocationInWindow(location);
+        return location[1];
     }
 
     private static void assertCentered(View root, String text) {

@@ -15,6 +15,7 @@ import static dev.teamvoice.Ui.*;
 final class AvatarView extends View implements Artwork.Target {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final boolean away, speaking;
+    private final android.graphics.drawable.Drawable muted;
     private final String initial;
     private final int color;
     private final float scale;
@@ -26,6 +27,9 @@ final class AvatarView extends View implements Artwork.Target {
         this.speaking = speaking;
         scale = ui.density;
         away = peer.away;
+        muted = peer.muted || (service.rooms != null && peer.id == service.rooms.me && service.muted)
+                ? ui.icon(R.drawable.muted, TEXT, 14) : null;
+        if (muted != null) setContentDescription("Микрофон выключен");
         initial = peer.name.isEmpty() ? "?" : peer.name.substring(0, peer.name.offsetByCodePoints(0, 1));
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -62,16 +66,23 @@ final class AvatarView extends View implements Artwork.Target {
             canvas.drawCircle(16, 16, 15.5f, paint);
             paint.setStyle(Paint.Style.FILL);
         }
-        if (away) {
-            paint.setColor(0x70091122);
-            canvas.drawCircle(16, 16, 16, paint);
+        if (away || muted != null) {
+            if (away) {
+                paint.setColor(0x70091122);
+                canvas.drawCircle(16, 16, 16, paint);
+            }
             paint.setColor(BG);
             canvas.drawCircle(28, 24.5f, 11.5f, paint);
             paint.setColor(0xff141e33);
             canvas.drawCircle(28, 24.5f, 10.5f, paint);
-            paint.setTextSize(8);
-            paint.setColor(TEXT);
-            canvas.drawText("AFK", 28, 24.5f - (paint.ascent() + paint.descent()) / 2, paint);
+            if (away) {
+                paint.setTextSize(8);
+                paint.setColor(TEXT);
+                canvas.drawText("AFK", 28, 24.5f - (paint.ascent() + paint.descent()) / 2, paint);
+            } else {
+                muted.setBounds(21, 17, 35, 31);
+                muted.draw(canvas);
+            }
         }
         canvas.restoreToCount(base);
     }

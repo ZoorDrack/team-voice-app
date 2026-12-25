@@ -30,7 +30,7 @@ import static dev.teamvoice.Ui.*;
 /** A sibling of the room tree, sharing the microphone and push-to-talk controls. */
 final class ChatPanel {
     private static final int TREE = 0, ROOM = 1, SERVER = 2;
-    private static final String[] LABELS = {"Каналы", "Чат комнаты", "Чат сервера"};
+    private static final String[] LABELS = {"Каналы", "Комната", "Сервер"};
 
     final LinearLayout tabs, body;
     private final Ui ui;
@@ -87,7 +87,7 @@ final class ChatPanel {
             badge.setVisibility(View.GONE);
             buttons[i] = button;
             badges[i] = badge;
-            tabs.addView(button, new LinearLayout.LayoutParams(0, -1, i == TREE ? .72f : 1.14f));
+            tabs.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
         }
         styleTabs();
 
