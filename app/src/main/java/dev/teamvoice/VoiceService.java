@@ -170,7 +170,7 @@ public final class VoiceService extends Service {
             handle = Bridge.open(json("host", endpoint.host, "port", endpoint.port, "name", profile.nick,
                     "channel", profile.channel, "channel_password", login.channel.password,
                     "password", login.server.password, "pin", login.pin(), "identity", identity.optString("key"),
-                    "muted", muted, "deaf", deaf).toString());
+                    "muted", muted, "deaf", deaf, "levels", new ParticipantAudio(this).levels()).toString());
             if (!active()) throw new IllegalStateException();
             renewWake.run();
             main.postDelayed(timeout, 35000);
@@ -466,6 +466,15 @@ public final class VoiceService extends Service {
                 main.post(() -> notice("Не удалось подготовить аватар. Выберите изображение до 20 МБ."));
             }
         });
+    }
+
+    boolean adjustLevel(String session, String key, int percent) {
+        if (rooms == null || !sessionId.equals(session)) return false;
+        if (active() && !Bridge.command(handle, json("action", "level", "key", key, "percent", percent).toString())) {
+            notice("Не удалось изменить громкость. Повторите ещё раз.");
+            return false;
+        }
+        return true;
     }
 
     void applySettings() {

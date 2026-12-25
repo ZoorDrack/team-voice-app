@@ -203,7 +203,29 @@ fn ts6_loopback() {
     let from = first["me"].as_u64().unwrap() as u16;
     let room = first["room"].as_u64().unwrap();
     println!("Participants visible");
-    for whisper in [false, true] {
+    let source = state["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == from)
+        .unwrap();
+    let key = format!("{}:{}", pin, source["uid"].as_str().unwrap());
+    for (whisper, percent) in [
+        (false, 100),
+        (false, 40),
+        (false, 0),
+        (true, 0),
+        (true, 100),
+    ] {
+        listener
+            .0
+            .commands
+            .try_send(Command::Level {
+                key: key.clone(),
+                percent,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(100));
         let mut received = 0f32;
         let mut overheard = 0f32;
         for index in 0..50 {
@@ -232,8 +254,15 @@ fn ts6_loopback() {
             received = received.max(listener.listen(from, whisper));
             overheard = overheard.max(other.listen(from, false));
         }
-        println!("Whisper={whisper}, receiver peak={received}, bystander peak={overheard}");
-        assert!(received > 0.01);
+        println!("Whisper={whisper}, volume={percent}, receiver peak={received}, bystander peak={overheard}");
+        if percent == 0 {
+            assert_eq!(received, 0.0);
+        } else {
+            assert!(received > 0.01);
+        }
+        if percent == 40 {
+            assert!((received / overheard - 0.4).abs() < 0.05);
+        }
         assert_eq!(overheard > 0.01, !whisper);
     }
     for poke in [false, true] {

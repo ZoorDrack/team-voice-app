@@ -26,6 +26,7 @@ import static dev.teamvoice.Ui.*;
 final class ChannelPanel {
     private final Ui ui;
     private final VoiceService service;
+    private final ParticipantAudio levels;
     private final Consumer<String> pickPhoto;
     private final LinearLayout serverCard;
     private final TextView title, summary, destination, talk, whisperHint;
@@ -48,6 +49,7 @@ final class ChannelPanel {
     ChannelPanel(Ui ui, VoiceService service, Runnable settings, Consumer<String> pickPhoto) {
         this.ui = ui;
         this.service = service;
+        levels = new ParticipantAudio(ui.activity);
         this.pickPhoto = pickPhoto;
         body = ui.line(true);
         LinearLayout top = ui.line(false);
@@ -408,23 +410,78 @@ final class ChannelPanel {
     }
 
     private void actions(Rooms.Peer peer) {
-        String[] choices = {"Шепнуть", "Толкнуть", "Личное сообщение"};
-        new AlertDialog.Builder(ui.activity).setTitle(peer.name).setItems(choices, (d, which) -> {
-            if (which == 0) {
-                service.whisperTo(peer);
-                return;
+        String session = service.sessionId;
+        String key = ParticipantAudio.key(service.rooms, peer);
+        LinearLayout body = ui.line(true);
+        ui.pad(body, 20, 12);
+        var value = ui.text("", 16, TEXT, true);
+        var slider = new android.widget.SeekBar(ui.activity);
+        slider.setMax(200);
+        slider.setContentDescription("Громкость участника");
+        slider.setProgress(levels.percent(key));
+        var mute = new android.widget.Switch(ui.activity);
+        mute.setText("Заглушить для меня");
+        mute.setTextColor(TEXT);
+        mute.setTextSize(16);
+        mute.setChecked(levels.muted(key));
+        Runnable apply = () -> {
+            int volume = slider.getProgress();
+            if (service.adjustLevel(session, key, mute.isChecked() ? 0 : volume)) {
+                levels.save(key, volume, mute.isChecked());
+                adapter.notifyDataSetChanged();
             }
-            boolean poke = which == 1;
-            EditText text = ui.field(poke ? "Комментарий" : "Сообщение", R.drawable.person, 0);
-            text.setFilters(new InputFilter[]{new InputFilter.LengthFilter(poke ? 100 : 500)});
-            LinearLayout prompt = ui.line(true);
-            ui.pad(prompt, 20, 12);
-            ui.add(prompt, text, 0);
-            ui.dialog(choices[which] + " · " + peer.name, prompt, () -> {
-                String message = text.getText().toString().trim();
-                if (poke || !message.isEmpty()) service.message(peer, poke, message);
-            }, "Отправить");
-        }).show();
+        };
+        Runnable update = () -> {
+            value.setText(ui.activity.getString(R.string.setting_value, "Громкость", slider.getProgress(), "%"));
+            slider.setEnabled(!mute.isChecked());
+        };
+        update.run();
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar bar) { apply.run(); }
+            @Override public void onProgressChanged(android.widget.SeekBar bar, int n, boolean user) {
+                update.run();
+                if (user && !bar.isPressed()) apply.run();
+            }
+        });
+        mute.setOnCheckedChangeListener((button, checked) -> { update.run(); apply.run(); });
+        ui.add(body, value, 30);
+        ui.add(body, slider, 44);
+        ui.add(body, mute, 48);
+        ui.add(body, ui.button("Сбросить до 100%", PANEL, ACCENT, v -> {
+            slider.setProgress(100);
+            if (mute.isChecked()) mute.setChecked(false);
+            else apply.run();
+        }), 0);
+        ui.gap(body, 16);
+        var scroll = new android.widget.ScrollView(ui.activity);
+        scroll.addView(body);
+        var dialog = new AlertDialog.Builder(ui.activity).setTitle(peer.name).setView(scroll)
+                .setPositiveButton("Готово", null).create();
+        for (String action : new String[]{"Шепнуть", "Толкнуть", "Личное сообщение"}) {
+            ui.add(body, ui.button(action, TILE, TEXT, v -> {
+                dialog.dismiss();
+                if (!session.equals(service.sessionId)) return;
+                if (action.equals("Шепнуть")) service.whisperTo(peer);
+                else compose(peer, action, session);
+            }), 0);
+            ui.gap(body, 6);
+        }
+        dialog.show();
+    }
+
+    private void compose(Rooms.Peer peer, String action, String session) {
+        boolean poke = action.equals("Толкнуть");
+        EditText text = ui.field(poke ? "Комментарий" : "Сообщение", R.drawable.person, 0);
+        text.setFilters(new InputFilter[]{new InputFilter.LengthFilter(poke ? 100 : 500)});
+        LinearLayout prompt = ui.line(true);
+        ui.pad(prompt, 20, 12);
+        ui.add(prompt, text, 0);
+        ui.dialog(action + " · " + peer.name, prompt, () -> {
+            String message = text.getText().toString().trim();
+            if (session.equals(service.sessionId) && (poke || !message.isEmpty()))
+                service.message(peer, poke, message);
+        }, "Отправить");
     }
 
     private final class TreeAdapter extends BaseAdapter {
@@ -558,6 +615,15 @@ final class ChannelPanel {
                 peer.icons.forEach((id, name) -> emblem(badges, Emblem.icon(ui, service, id, name)));
                 int limit = Math.max(50, Math.min(140, ui.activity.getResources().getConfiguration().screenWidthDp / 3));
                 view.addView(strip, ui.dp(Math.min(limit, badges.getChildCount() * 22)), ui.dp(20));
+            }
+            if (peer.id != service.rooms.me) {
+                int level = levels.effective(ParticipantAudio.key(service.rooms, peer));
+                if (level != 100) {
+                    var mark = ui.text(level == 0 ? "Без звука" : level + "%", 12, level == 0 ? RED : SUB, true);
+                    ui.pad(mark, 4, 2);
+                    mark.setBackground(ui.box(PANEL, 7, 0));
+                    view.addView(mark);
+                }
             }
             if (peer.deaf) {
                 ui.gap(view, 6);

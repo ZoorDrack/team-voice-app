@@ -6,7 +6,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -22,6 +22,8 @@ use tsproto_packets::packets::{AudioData, Direction, Flags, OutCommand, PacketTy
 
 #[derive(Deserialize)]
 pub struct Login {
+    #[serde(default)]
+    levels: HashMap<String, u16>,
     host: String,
     port: u16,
     name: String,
@@ -43,6 +45,10 @@ pub enum Command {
     #[cfg(test)]
     #[serde(skip)]
     CreateTestChannel,
+    Level {
+        key: String,
+        percent: u16,
+    },
     Avatar {
         key: String,
     },
@@ -123,7 +129,7 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
     let book = con.get_state().map_err(describe)?;
     let missing = "Участник уже вышел";
     let packet = match cmd {
-        Command::Avatar { .. } => unreachable!(),
+        Command::Level { .. } | Command::Avatar { .. } => unreachable!(),
         Command::SetAvatar { .. } => unreachable!(),
         Command::Away { away, text } => {
             let mut p = OutCommand::new(
@@ -209,6 +215,30 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
         }
     };
     packet.send_with_result(con).map_err(describe)
+}
+
+// A client number lasts only until disconnect. Rebind the mix to the actual
+// server and identity when the roster changes, including after a reconnect.
+fn local_gains(con: &Connection, levels: &HashMap<String, u16>) -> HashMap<u16, f32> {
+    let mut gains = HashMap::new();
+    if levels.is_empty() {
+        return gains;
+    }
+    if let (Ok(book), Ok(server)) = (con.get_state(), con.get_server_key()) {
+        let prefix = server.get_uid();
+        for client in book.clients.values() {
+            let uid = client
+                .uid
+                .as_deref()
+                .map(ToString::to_string)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("db-{}", client.database_id.0));
+            if let Some(percent) = levels.get(&format!("{prefix}:{uid}")) {
+                gains.insert(client.id.0, f32::from((*percent).min(200)) / 100.);
+            }
+        }
+    }
+    gains
 }
 
 fn icons(book: &tsclientlib::data::Connection, client: &tsclientlib::data::Client) -> Vec<Value> {
@@ -354,6 +384,15 @@ impl Session {
             }
         }
         let mut con = options.connect().map_err(describe)?;
+        let mut levels = login.levels;
+        let mut gains = HashMap::new();
+        let rebind = |levels: &HashMap<String, u16>, con: &Connection| {
+            let gains = local_gains(con, levels);
+            for (id, queue) in self.audio.lock().unwrap().get_mut_queues() {
+                queue.volume = gains.get(id).copied().unwrap_or(1.);
+            }
+            gains
+        };
         let mut tx = Transmitter::default();
         let mut banners: Option<Arc<Mutex<Banners>>> = None;
         let mut dirty = false;
@@ -419,6 +458,10 @@ impl Session {
                 }
                 Some(cmd) = commands.recv() => {
                     match cmd {
+                        Command::Level { key, percent } => {
+                            if percent == 100 { levels.remove(&key); } else { levels.insert(key, percent); }
+                            gains = rebind(&levels, &con);
+                        }
                         Command::Avatar { key } => downloads.request(key),
                         Command::SetAvatar { data, hash } => {
                             if upload.is_some() || !writes.is_empty() {
@@ -444,6 +487,7 @@ impl Session {
                 event = async { con.events().next().await } => match event.ok_or("Сервер закрыл соединение")?.map_err(describe)? {
                     StreamItem::BookEvents(events) => {
                         dirty = true;
+                        if !levels.is_empty() { gains = rebind(&levels, &con); }
                         if banners.is_none() {
                             banners = Some(Banners::attach(&mut con)?);
                             con.get_state().map_err(describe)?.server.set_subscribed(true)
@@ -484,7 +528,11 @@ impl Session {
                         };
                         let mut audio = self.audio.lock().unwrap();
                         if audio.get_queues().len() < 64 || audio.get_queues().contains_key(&from) {
-                            let _ = audio.handle_packet(from, packet);
+                            if let Ok(Some(id)) = audio.handle_packet(from, packet) {
+                                if let Some(q) = audio.get_mut_queues().get_mut(&id) {
+                                    q.volume = gains.get(&id).copied().unwrap_or(1.);
+                                }
+                            }
                         }
                     }
                     StreamItem::NetworkStatsUpdated => {
@@ -519,6 +567,7 @@ impl Session {
                         writes.clear();
                         downloads = avatars::Downloads::default();
                         tx = Transmitter::default();
+                        gains.clear();
                         self.audio.lock().unwrap().reset();
                         banners = None;
                         dirty = false;
