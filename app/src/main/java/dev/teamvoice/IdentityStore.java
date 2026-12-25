@@ -75,10 +75,15 @@ final class IdentityStore {
             if (buffer.size() + n > 65536) throw new IllegalArgumentException();
             buffer.write(chunk, 0, n);
         }
-        String ini = buffer.toString("UTF-8").trim();
+        return replace(parseExport(buffer.toString("UTF-8")));
+    }
+
+    static String parseExport(String data) {
+        if (data.length() > 65536) throw new IllegalArgumentException();
+        String ini = data.replace("\ufeff", "").trim();
         Matcher match = Pattern.compile("(?im)^\\s*identity\\s*=\\s*\"?([A-Za-z0-9+/=]+)\"?\\s*$").matcher(ini);
         String key = match.find() ? match.group(1) : ini;
         if (!key.matches("[A-Za-z0-9+/=]{40,1024}")) throw new IllegalArgumentException();
-        return replace(key);
+        return key;
     }
 }

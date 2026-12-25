@@ -81,7 +81,7 @@ public final class VoiceService extends Service {
         passwords = new PasswordStore(this);
         chatStore = new ChatStore(this);
         book = new ServerBook(getSharedPreferences("voice", MODE_PRIVATE));
-        loadIdentity(null);
+        loadIdentity(null, null);
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CALLS,
                 "Голосовая связь", NotificationManager.IMPORTANCE_LOW));
@@ -90,27 +90,30 @@ public final class VoiceService extends Service {
         wake.setReferenceCounted(false);
     }
 
-    void loadIdentity(android.net.Uri uri) {
-        if (active()) return;
+    void loadIdentity(android.net.Uri uri, String pasted) {
+        boolean importing = uri != null || pasted != null;
+        if (active() || importing && identityBusy) return;
         identityBusy = true;
         storage.execute(() -> {
             try {
                 JSONObject value;
-                if (uri == null) value = identities.load();
+                if (!importing) value = identities.load();
+                else if (pasted != null) value = identities.readExport(new java.io.ByteArrayInputStream(
+                        pasted.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 else try (InputStream in = getContentResolver().openInputStream(uri)) {
                     value = identities.readExport(in);
                 }
                 main.post(() -> {
                     setIdentity(value);
                     identityBusy = false;
-                    if (uri != null) notice("Идентификатор импортирован");
+                    if (importing) notice("Идентификатор импортирован");
                     refresh();
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     identityBusy = false;
                     if (identity == null) identityLabel = "Идентификатор недоступен";
-                    notice(uri == null ? "Ошибка хранилища Android" : "Не удалось прочитать экспорт TeamSpeak");
+                    notice(!importing ? "Ошибка хранилища Android" : "Не удалось прочитать экспорт TeamSpeak");
                     refresh();
                 });
             }

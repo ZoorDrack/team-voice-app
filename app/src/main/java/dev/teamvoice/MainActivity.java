@@ -371,11 +371,33 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         new AlertDialog.Builder(this).setTitle("Идентификатор TeamSpeak")
                 .setMessage(service.identityLabel + "\n\nЭтот идентификатор используется для всех серверов. Можно импортировать свой файл .ini из TeamSpeak. " +
                         "Текущий локальный идентификатор будет заменён. Храните исходный файл в тайне.")
-                .setPositiveButton("Импортировать", (d, which) -> {
+                .setNeutralButton("Вставить вручную", (d, w) -> pasteIdentity())
+                .setPositiveButton("Из файла", (d, which) -> {
                     Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
                     startActivityForResult(open, IMPORT);
                 }).setNegativeButton("Закрыть", null).show();
+    }
+
+    private void pasteIdentity() {
+        LinearLayout body = ui.line(true);
+        ui.pad(body, 20, 12);
+        ui.add(body, ui.text("Вставьте значение identity или весь экспорт INI. Публичный UID для входа не подходит. После проверки ключ будет заменён для всех серверов.", 14, SUB, false), 0);
+        ui.gap(body, 14);
+        var key = ui.field("Ключ TeamSpeak", R.drawable.fingerprint,
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        key.setSingleLine(false);
+        key.setMaxLines(5);
+        key.setSaveEnabled(false);
+        key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        key.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(65536)});
+        ui.add(body, key, 0);
+        var dialog = ui.dialog("Вставить идентификатор", body, () -> {
+            if (service != null) service.loadIdentity(null, key.getText().toString());
+            refresh();
+        }, "Импортировать");
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnDismissListener(d -> key.getText().clear());
     }
 
     private void pickPhoto(String scope) {
@@ -403,7 +425,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             }
         }
         if (request == IMPORT && result == RESULT_OK && data != null && data.getData() != null && service != null) {
-            service.loadIdentity(data.getData());
+            service.loadIdentity(data.getData(), null);
             refresh();
         }
     }

@@ -53,6 +53,14 @@ public class ScreenTest {
         }
     }
 
+    @Test public void pastedExportAcceptsIniAndRawButRejectsUid() {
+        String key = "1234V" + "ABCD".repeat(25) + "=";
+        assertEquals(key, IdentityStore.parseExport("  " + key + "\n"));
+        assertEquals(key, IdentityStore.parseExport("\ufeff[Identity]\r\nidentity = \"" + key + "\"\r\nnickname=User"));
+        assertThrows(IllegalArgumentException.class, () -> IdentityStore.parseExport("O6AeRnv+G5pI9LmNrl2jU/i10Zo="));
+        assertThrows(IllegalArgumentException.class, () -> IdentityStore.parseExport(""));
+    }
+
     @Test public void loginAndSoundSettings() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
         VoiceService session = new VoiceService();
