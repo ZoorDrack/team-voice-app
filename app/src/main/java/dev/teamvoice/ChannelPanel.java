@@ -156,8 +156,8 @@ final class ChannelPanel {
         island.setBackground(ui.box(PANEL, 36, 0));
         island.setBaselineAligned(false);
         ui.pad(island, 5, 7);
-        slot(island, ui.action(R.drawable.room, "Устройство вывода", TEXT,
-                v -> AudioOutputs.show(ui, service::applySettings)));
+        slot(island, ui.action(R.drawable.room, "Устройства звука", TEXT,
+                v -> DeviceSheet.show(ui, service.audio, service::applySettings)));
         slot(island, mic);
         slot(island, sound);
         slot(island, ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> settings.run()));

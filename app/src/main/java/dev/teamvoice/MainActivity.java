@@ -392,7 +392,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void sound() {
-        new SoundDialog(ui, prefs, () -> { if (service != null) service.applySettings(); });
+        new SoundDialog(ui, prefs, service == null ? null : service.audio, () -> { if (service != null) service.applySettings(); });
     }
 
     private void showIdentity() {

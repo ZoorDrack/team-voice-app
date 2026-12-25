@@ -37,18 +37,49 @@ public class ScreenTest {
             org.robolectric.Shadows.shadowOf(manager).setAvailableCommunicationDevices(java.util.List.of(speaker, phone));
             var prefs = activity.getSharedPreferences("voice", 0);
             prefs.edit().putBoolean("speaker", true).apply();
-            var routes = new AudioOutputs(activity);
-            Runnable apply = () -> routes.select(new SoundSettings(prefs).output);
+            var mic = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+                    .setType(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC).build();
+            // Robolectric's builder only translates output types. Set the Android input port explicitly.
+            Object port = org.robolectric.util.ReflectionHelpers.getField(mic, "mPort");
+            org.robolectric.util.ReflectionHelpers.setField(port, "mType", 0x80000004);
+            assertEquals(android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC, mic.getType());
+            var headset = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+                    .setType(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO).build();
+            Object bt = org.robolectric.util.ReflectionHelpers.getField(headset, "mPort");
+            org.robolectric.util.ReflectionHelpers.setField(bt, "mName", "BT Headset");
+            org.robolectric.Shadows.shadowOf(manager).setInputDevices(java.util.List.of(mic, headset));
+            org.robolectric.Shadows.shadowOf(manager).setAvailableCommunicationDevices(java.util.List.of(speaker, phone, headset));
+            var routes = new AudioDevices(activity);
+            Runnable apply = () -> routes.select(new SoundSettings(prefs));
             apply.run();
             assertEquals(speaker, manager.getCommunicationDevice());
-            AudioOutputs.show(new Ui(activity), apply);
+            DeviceSheet.show(new Ui(activity), null, apply);
             View root = org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView();
-            render((View) find(root, "Устройство вывода").getParent().getParent(), "routes", 780, 590);
+            View sheet = find(root, "Смахните вниз, чтобы закрыть");
+            assertNull(find(root, "Закрыть"));
+            assertNotNull(find(root, "Микрофон телефона"));
+            render(sheet, "routes", 780, 1250);
+            ((View) find(root, "Микрофон телефона").getParent()).performClick();
+            assertEquals("mic", new SoundSettings(prefs).input);
+            AudioDevices.choose(prefs, manager, false, headset);
+            apply.run();
+            assertEquals("", new SoundSettings(prefs).input);
+            assertEquals(headset, manager.getCommunicationDevice());
             ((View) find(root, "Телефон").getParent()).performClick();
             assertEquals(phone, manager.getCommunicationDevice());
             routes.onAudioDevicesRemoved(new android.media.AudioDeviceInfo[]{phone});
             assertNull(manager.getCommunicationDevice());
             assertEquals("", new SoundSettings(prefs).output);
+            var dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            for (int action : new int[]{0, 2, 1}) {
+                var event = android.view.MotionEvent.obtain(100, 100 + action * 50,
+                        action, 220f, action == 0 ? 20f : 400f, 0);
+                sheet.dispatchTouchEvent(event);
+                event.recycle();
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(500));
+            assertFalse(dialog.isShowing());
             routes.close();
         }
     }

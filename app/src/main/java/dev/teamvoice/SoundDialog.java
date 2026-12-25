@@ -18,7 +18,7 @@ final class SoundDialog {
     private final Ui ui;
     private final LinearLayout body;
 
-    SoundDialog(Ui ui, SharedPreferences prefs, Runnable apply) {
+    SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply) {
         this.ui = ui;
         body = ui.line(true);
         ui.pad(body, 22, 12);
@@ -48,7 +48,7 @@ final class SoundDialog {
         ui.gap(body, 16);
         ui.add(body, ui.label("ВОСПРОИЗВЕДЕНИЕ"), 32);
         SeekBar volume = slider("Громкость", 0, 100, s.volume, "%");
-        ui.add(body, ui.button("Устройство вывода", TILE, TEXT, v -> AudioOutputs.show(ui, apply)), 0);
+        ui.add(body, ui.button("Устройства звука", TILE, TEXT, v -> DeviceSheet.show(ui, audio, apply)), 0);
         ui.gap(body, 12);
         ui.add(body, ui.label("УВЕДОМЛЕНИЯ"), 32);
         Switch events = toggle("События подключения", prefs.getBoolean(SessionEvents.ENABLED, true), true);

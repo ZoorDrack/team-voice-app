@@ -42,7 +42,7 @@ final class AudioEngine {
     private final AudioManager manager;
     private final AudioFocusRequest focus;
     private final Consumer<String> failure;
-    private final AudioOutputs outputs;
+    final AudioDevices devices;
     private final int previousMode;
     private volatile SoundSettings settings;
     private volatile boolean running, hasFocus;
@@ -59,7 +59,7 @@ final class AudioEngine {
         this.failure = failure;
         manager = context.getSystemService(AudioManager.class);
         previousMode = manager.getMode();
-        outputs = new AudioOutputs(context);
+        devices = new AudioDevices(context);
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(CALL)
                 .setOnAudioFocusChangeListener(change -> {
@@ -82,13 +82,13 @@ final class AudioEngine {
 
     void configure(SoundSettings config) {
         settings = config;
-        outputs.select(config.output);
+        devices.select(config);
     }
 
     void stop() {
         running = false;
         manager.abandonAudioFocusRequest(focus);
-        outputs.close();
+        devices.close();
         manager.setMode(previousMode);
     }
 
@@ -113,6 +113,7 @@ final class AudioEngine {
             int min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, PCM);
             input = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, RATE,
                     AudioFormat.CHANNEL_IN_MONO, PCM, Math.max(min, FRAME * 8));
+            devices.capture(input);
             int id = input.getAudioSessionId();
             echo = effect(() -> AcousticEchoCanceler.create(id));
             noise = effect(() -> NoiseSuppressor.create(id));
@@ -171,6 +172,7 @@ final class AudioEngine {
             if (echo != null) echo.release();
             if (noise != null) noise.release();
             if (gain != null) gain.release();
+            devices.capture(null);
             if (input != null) input.release();
         }
     }
@@ -186,7 +188,7 @@ final class AudioEngine {
                     .setBufferSizeInBytes(Math.max(min, FRAME * 8))
                     .setTransferMode(AudioTrack.MODE_STREAM).build();
             short[] stereo = new short[FRAME * 2];
-            outputs.playback(output);
+            devices.playback(output);
             output.play();
             while (running) {
                 if (!Bridge.play(handle, stereo)) throw new IllegalStateException();
@@ -201,7 +203,7 @@ final class AudioEngine {
         } catch (RuntimeException e) {
             if (running) failure.accept("Сбой воспроизведения звука");
         } finally {
-            outputs.playback(null);
+            devices.playback(null);
             if (output != null) output.release();
         }
     }
