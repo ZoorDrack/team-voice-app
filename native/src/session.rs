@@ -46,12 +46,18 @@ pub enum Command {
     Avatar {
         key: String,
     },
-    #[cfg(test)]
+    Away {
+        away: bool,
+        text: String,
+    },
+    SetAvatar {
+        data: String,
+        hash: String,
+    },
     #[serde(skip)]
-    UploadTestAvatar,
-    #[cfg(test)]
-    #[serde(skip)]
-    AnnounceTestAvatar,
+    AnnounceAvatar {
+        hash: String,
+    },
     Move {
         channel: u64,
         password: String,
@@ -118,19 +124,29 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
     let missing = "Участник уже вышел";
     let packet = match cmd {
         Command::Avatar { .. } => unreachable!(),
-        #[cfg(test)]
-        Command::UploadTestAvatar => unreachable!(),
-        #[cfg(test)]
-        Command::AnnounceTestAvatar => {
+        Command::SetAvatar { .. } => unreachable!(),
+        Command::Away { away, text } => {
             let mut p = OutCommand::new(
                 Direction::C2S,
                 Flags::empty(),
                 PacketType::Command,
                 "clientupdate",
             );
-            p.write_arg("client_away", &1);
-            p.write_arg("client_away_message", &"Test");
-            p.write_arg("client_flag_avatar", &"e44e7ecfec99356632c13cd3eaa3e250");
+            p.write_arg("client_away", &u8::from(away));
+            p.write_arg(
+                "client_away_message",
+                &if away { text.as_str() } else { "" },
+            );
+            p
+        }
+        Command::AnnounceAvatar { hash } => {
+            let mut p = OutCommand::new(
+                Direction::C2S,
+                Flags::empty(),
+                PacketType::Command,
+                "clientupdate",
+            );
+            p.write_arg("client_flag_avatar", &hash.as_str());
             p
         }
         #[cfg(test)]
@@ -319,6 +335,9 @@ impl Session {
         let mut dirty = false;
         let mut last_state = None;
         let mut downloads = avatars::Downloads::default();
+        let mut upload: Option<avatars::Upload> = None;
+        let mut writes = futures::stream::FuturesUnordered::new();
+        let upload_error = "Не удалось загрузить аватар. Проверьте права на сервере.";
         let mut files = futures::stream::FuturesUnordered::new();
         let mut transfer = time::interval(Duration::from_millis(850));
         transfer.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
@@ -337,6 +356,10 @@ impl Session {
                     return Ok(());
                 }
                 _ = refresh.tick(), if banners.is_some() => {
+                    if upload.as_ref().is_some_and(|u| u.started.elapsed() > Duration::from_secs(15)) {
+                        upload = None;
+                        self.command_result(None, Some(upload_error.into()));
+                    }
                     if let Some(ref banners) = banners {
                         let mut images = banners.lock().unwrap();
                         if dirty || images.changed {
@@ -362,11 +385,25 @@ impl Session {
                         ready.push_back((key,bytes));
                     }
                 }
+                Some(done) = writes.next(), if !writes.is_empty() => {
+                    if let Some(hash) = done {
+                        match issue(&mut con, Command::AnnounceAvatar { hash }) {
+                            Ok(h) => { requests.insert(h, None); },
+                            Err(error) => self.command_result(None, Some(error)),
+                        }
+                    } else { self.command_result(None, Some(upload_error.into())); }
+                }
                 Some(cmd) = commands.recv() => {
                     match cmd {
                         Command::Avatar { key } => downloads.request(key),
-                        #[cfg(test)]
-                        Command::UploadTestAvatar => { con.upload_file(ChannelId(0), "/avatar", None, crate::loopback::AVATAR.len() as u64, true, false).map_err(describe)?; }
+                        Command::SetAvatar { data, hash } => {
+                            if upload.is_some() || !writes.is_empty() {
+                                self.command_result(None, Some("Аватар ещё загружается".into()));
+                            } else {
+                                upload = avatars::Upload::begin(&mut con, &data, hash);
+                                if upload.is_none() { self.command_result(None, Some(upload_error.into())); }
+                            }
+                        }
                         _ => {
                             let token = match &cmd {
                                 Command::Chat { serial, .. } => Some(*serial),
@@ -435,14 +472,16 @@ impl Session {
                             files.push(avatars::read(key, file));
                         }
                     }
-                    #[cfg(test)]
-                    StreamItem::FileUpload(_, mut file) => {
-                        use tokio::io::AsyncWriteExt;
-                        file.stream.write_all(crate::loopback::AVATAR).await.unwrap();
-                        file.stream.shutdown().await.unwrap();
-                        self.emit(json!({"type":"uploaded"}));
+                    StreamItem::FileUpload(handle, file) => {
+                        if upload.as_ref().is_some_and(|u| u.handle == handle) {
+                            writes.push(upload.take().unwrap().write(file));
+                        }
                     }
                     StreamItem::FiletransferFailed(handle, _error) => {
+                        if upload.as_ref().is_some_and(|u| u.handle == handle) {
+                            upload = None;
+                            self.command_result(None, Some(upload_error.into()));
+                        }
                         downloads.pending.remove(&handle);
                         #[cfg(test)]
                         eprintln!("Test transfer: {_error}");
@@ -452,6 +491,8 @@ impl Session {
                         last_state = None;
                         requests.clear();
                         files.clear();
+                        upload = None;
+                        writes.clear();
                         downloads = avatars::Downloads::default();
                         tx = Transmitter::default();
                         self.audio.lock().unwrap().reset();

@@ -71,3 +71,56 @@ pub async fn read(name: String, mut file: FileDownloadResult) -> Option<(String,
         .ok()?;
     Some((name, bytes))
 }
+
+pub struct Upload {
+    pub handle: FiletransferHandle,
+    pub data: Vec<u8>,
+    pub hash: String,
+    pub started: Instant,
+}
+
+impl Upload {
+    pub fn begin(con: &mut Connection, data: &str, hash: String) -> Option<Self> {
+        use base64::prelude::*;
+        if hash.len() != 32 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || data.len() > 90000 {
+            return None;
+        }
+        let bytes = BASE64_STANDARD.decode(data).ok()?;
+        if bytes.is_empty() || bytes.len() > 65536 {
+            return None;
+        }
+        let handle = con
+            .upload_file(
+                ChannelId(0),
+                "/avatar",
+                None,
+                bytes.len() as u64,
+                true,
+                false,
+            )
+            .ok()?;
+        Some(Self {
+            handle,
+            data: bytes,
+            hash,
+            started: Instant::now(),
+        })
+    }
+
+    pub async fn write(self, mut file: tsclientlib::FileUploadResult) -> Option<String> {
+        use tokio::io::AsyncWriteExt;
+        // Never block the audio/event pump on the transfer socket.
+        tokio::time::timeout(Duration::from_secs(12), async {
+            file.stream.write_all(&self.data).await.ok()?;
+            file.stream.shutdown().await.ok()?;
+            // Wait for the server to finish saving the file before advertising its hash.
+            let mut end = [0; 1];
+            if file.stream.read(&mut end).await.ok()? != 0 {
+                return None;
+            }
+            Some(self.hash)
+        })
+        .await
+        .ok()?
+    }
+}

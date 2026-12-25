@@ -164,11 +164,52 @@ final class ChannelPanel {
     }
 
     private void showProfile() {
+        if (service.rooms == null) return;
         Rooms.Peer me = service.rooms.peers.get(service.rooms.me);
         if (me == null) return;
-        new AlertDialog.Builder(ui.activity).setTitle(me.name)
-                .setMessage(me.away ? "Отошёл " + me.awayText : "В сети")
-                .setPositiveButton("Закрыть", null).show();
+        String session = service.sessionId;
+        LinearLayout page = ui.line(true);
+        ui.pad(page, 20, 12);
+        var heading = ui.line(false);
+        var avatar = new AvatarView(ui, service, me, false, TEXT);
+        avatar.setPivotX(0);
+        avatar.setPivotY(0);
+        avatar.setScaleX(1.75f);
+        avatar.setScaleY(1.75f);
+        heading.addView(avatar, ui.dp(70), ui.dp(64));
+        var details = ui.line(true);
+        ui.add(details, ui.oneLine(me.name, 19, TEXT, true), 0);
+        ui.gap(details, 4);
+        ui.add(details, ui.oneLine(service.rooms.server, 14, SUB, false), 0);
+        ui.fill(heading, details);
+        ui.add(page, heading, 0);
+        ui.gap(page, 12);
+        var photo = ui.button("Загрузить аватар на сервер", TILE, TEXT, null);
+        ui.add(page, photo, 0);
+        ui.gap(page, 20);
+        ui.add(page, ui.label("СТАТУС"), 24);
+        var away = new android.widget.Switch(ui.activity);
+        away.setTextColor(TEXT);
+        away.setTextSize(16);
+        away.setContentDescription("Статус «Отошёл»");
+        ui.add(page, away, 52);
+        EditText text = ui.field("Причина отсутствия", R.drawable.chat, 0);
+        text.setFilters(new InputFilter[]{new InputFilter.LengthFilter(80)});
+        text.setText(me.awayText);
+        ui.add(page, text, 0);
+        away.setOnCheckedChangeListener((button, checked) -> {
+            away.setText(checked ? "Отошёл" : "В сети");
+            text.setVisibility(checked ? View.VISIBLE : View.GONE);
+        });
+        away.setText("В сети");
+        text.setVisibility(View.GONE);
+        away.setChecked(me.away);
+        var dialog = ui.dialog("Профиль", page,
+                () -> service.away(session, away.isChecked(), text.getText().toString()), "Сохранить");
+        photo.setOnClickListener(v -> {
+            dialog.dismiss();
+            pickPhoto.accept("avatar:" + session);
+        });
     }
 
     boolean closeChat() { return chat.close(); }
@@ -187,6 +228,8 @@ final class ChannelPanel {
     }
 
     private String talkRestriction() {
+        Rooms.Peer me = service.rooms.peers.get(service.rooms.me);
+        if (me != null && me.away) return "Вы отошли";
         return service.rooms.canTalk ? "Нужен канал Opus" : "Нет права говорить";
     }
 

@@ -283,17 +283,30 @@ fn ts6_loopback() {
         .wait_for(|v| v["type"] == "stats" && v["idle"].is_number() && v["outgoing"].is_number());
     println!("Connection info: {sample}");
     if std::env::var_os("TS_TEST_AVATAR").is_some() {
+        use base64::prelude::*;
         listener
             .0
             .commands
-            .try_send(Command::UploadTestAvatar)
+            .try_send(Command::Away {
+                away: true,
+                text: "На обеде".into(),
+            })
             .unwrap();
-        listener.wait_for(|v| v["type"] == "uploaded");
-        std::thread::sleep(Duration::from_millis(400));
+        sender.wait_for(|v| {
+            v["type"] == "state"
+                && v["clients"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["id"] == id && c["awayText"] == "На обеде")
+        });
         listener
             .0
             .commands
-            .try_send(Command::AnnounceTestAvatar)
+            .try_send(Command::SetAvatar {
+                hash: "e44e7ecfec99356632c13cd3eaa3e250".into(),
+                data: BASE64_STANDARD.encode(AVATAR),
+            })
             .unwrap();
         let change =
             sender.wait_for(|v| {
@@ -322,7 +335,23 @@ fn ts6_loopback() {
             .unwrap();
         sender.wait_for(|v| v["type"] == "avatar" && v["key"] == key);
         assert_eq!(sender.0.take_avatar(key).unwrap(), AVATAR);
-        println!("Avatar received from TS6");
+        listener
+            .0
+            .commands
+            .try_send(Command::Away {
+                away: false,
+                text: String::new(),
+            })
+            .unwrap();
+        sender.wait_for(|v| {
+            v["type"] == "state"
+                && v["clients"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|c| c["id"] == id && c["away"] == false)
+        });
+        println!("Avatar received from TS6 and away status cleared");
     }
     // Allow time between joins on a small loopback server.
     std::thread::sleep(Duration::from_secs(12));

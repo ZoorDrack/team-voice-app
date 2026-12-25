@@ -47,6 +47,7 @@ public final class VoiceService extends Service {
     private ServerBook.Profile profile;
     private PowerManager.WakeLock wake;
     private long handle;
+    String sessionId = java.util.UUID.randomUUID().toString();
     private boolean held;
     private Listener listener;
     private String notificationText = "";
@@ -149,6 +150,7 @@ public final class VoiceService extends Service {
 
     void connect(Login login) {
         if (active() || !ready() || !login.matches()) return;
+        sessionId = java.util.UUID.randomUUID().toString();
         profile = login.profile;
         historyError = false;
         Endpoint endpoint = Endpoint.parse(profile.address);
@@ -293,6 +295,7 @@ public final class VoiceService extends Service {
                 if (rooms != null) network.accept(event);
                 break;
             case "retry":
+                sessionId = java.util.UUID.randomUUID().toString();
                 if (rooms != null) Artwork.cancelAvatars(rooms.uid);
                 sync.reset();
                 chats.clear();
@@ -420,6 +423,32 @@ public final class VoiceService extends Service {
 
     void message(Rooms.Peer peer, boolean poke, String text) {
         send(json("action", poke ? "poke" : "text", "id", peer.id, "db", peer.db, "text", text));
+    }
+
+    void away(String session, boolean away, String text) {
+        if (rooms == null || !sessionId.equals(session)) return;
+        hold(false);
+        send(json("action", "away", "away", away, "text", away ? text.trim() : ""));
+    }
+
+    void uploadAvatar(String session, android.net.Uri uri) {
+        if (rooms == null || !sessionId.equals(session)) return;
+        notice("Загрузка аватара…");
+        storage.execute(() -> {
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                byte[] jpeg = Artwork.profileImage(input);
+                // TeamSpeak's client_flag_avatar is the hex MD5 of the exact uploaded bytes.
+                byte[] digest = java.security.MessageDigest.getInstance("MD5").digest(jpeg);
+                String hash = String.format(java.util.Locale.ROOT, "%032x", new java.math.BigInteger(1, digest));
+                String data = android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP);
+                main.post(() -> {
+                    if (rooms != null && sessionId.equals(session))
+                        send(json("action", "setavatar", "hash", hash, "data", data));
+                });
+            } catch (Exception e) {
+                main.post(() -> notice("Не удалось подготовить аватар. Выберите изображение до 20 МБ."));
+            }
+        });
     }
 
     void applySettings() {

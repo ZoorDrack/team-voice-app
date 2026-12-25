@@ -182,6 +182,15 @@ public class ScreenTest {
             assertTrue(tree.getHeight() >= heightWithButton + talk.getHeight());
             assertNull(find(panel.body, "Уровень микрофона"));
             assertTrue(find(panel.body, "Профиль").isShown());
+            find(panel.body, "Профиль").performClick();
+            var profileDialog = ShadowAlertDialog.getLatestAlertDialog();
+            View page = profileDialog.getWindow().getDecorView();
+            find(page, "В сети").performClick();
+            EditText reason = (EditText) find(page, "Причина отсутствия");
+            assertEquals(View.VISIBLE, reason.getVisibility());
+            reason.setText("На обеде");
+            render((View)reason.getParent(), "profile", 660, 600);
+            profileDialog.dismiss();
             prefs.edit().putInt("mode", VoiceGate.OPEN).apply();
             session.sound = new SoundSettings(prefs);
             panel.refresh();

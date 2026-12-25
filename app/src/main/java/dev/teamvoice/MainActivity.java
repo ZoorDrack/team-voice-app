@@ -417,6 +417,12 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             String scope = photoScope;
             photoScope = null;
             if (result == RESULT_OK && data != null && data.getData() != null) {
+                if (scope.startsWith("avatar:")) {
+                    if (service != null && scope.equals("avatar:" + service.sessionId))
+                        service.uploadAvatar(service.sessionId, data.getData());
+                    else notice("Подключение изменилось. Выберите аватар ещё раз.");
+                    return;
+                }
                 ui.artwork.importPhoto(scope, data.getData(), ok -> {
                     if (isDestroyed()) return;
                     if (ok) refresh();

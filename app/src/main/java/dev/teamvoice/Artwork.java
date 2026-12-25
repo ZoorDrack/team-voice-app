@@ -267,6 +267,19 @@ final class Artwork {
         }
     }
 
+    static byte[] profileImage(InputStream input) throws IOException {
+        Bitmap square = decode(input, MAX_LOCAL_BYTES, true);
+        int size = Math.min(128, square.getWidth());
+        Bitmap avatar = Bitmap.createScaledBitmap(square, size, size, true);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        for (int quality = 90; quality >= 30; quality -= 15) {
+            bytes.reset();
+            if (avatar.compress(Bitmap.CompressFormat.JPEG, quality, bytes) && bytes.size() <= 16 * 1024)
+                return bytes.toByteArray();
+        }
+        throw new IOException("Avatar too large");
+    }
+
     void importPhoto(String scope, Uri uri, Consumer<Boolean> done) {
         FILES.execute(() -> {
             String name = "photo-" + UUID.randomUUID();
