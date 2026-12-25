@@ -162,6 +162,29 @@ public class ScreenTest {
             activity.refresh();
             render(root, "connecting");
             assertCentered(root, "Подключение…");
+            session.rooms = new Rooms(new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":1,"canTalk":true,
+                "channels":[{"id":1,"parent":0,"order":0,"name":"Лобби","locked":false,"codec":"OpusVoice"}],
+                "clients":[]}
+                """));
+            session.sound = new SoundSettings(activity.getSharedPreferences("voice", 0));
+            activity.refresh();
+            find(root, "Комната").performClick();
+            var appRoot = ((android.view.ViewGroup) root).getChildAt(0);
+            View dock = find(root, "Управление голосом");
+            var bars = new android.view.WindowInsets.Builder()
+                    .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0,0,0,96))
+                    .setVisible(android.view.WindowInsets.Type.ime(), false);
+            appRoot.dispatchApplyWindowInsets(bars.build());
+            render(appRoot, "navChat");
+            assertEquals(0, appRoot.getPaddingBottom());
+            assertEquals(96 + 16, appRoot.getHeight() - (screenTop(dock) - screenTop(appRoot) + dock.getHeight()));
+            appRoot.dispatchApplyWindowInsets(bars.setVisible(android.view.WindowInsets.Type.ime(), true)
+                    .setInsets(android.view.WindowInsets.Type.ime(), android.graphics.Insets.of(0,0,0,640)).build());
+            render(appRoot, "imeChat");
+            assertEquals(640, appRoot.getPaddingBottom());
+            assertEquals(640 + 16, appRoot.getHeight() - (screenTop(dock) - screenTop(appRoot) + dock.getHeight()));
+            assertTrue(screenTop(find(root, "Сообщение в комнату")) < screenTop(dock));
             org.robolectric.util.ReflectionHelpers.setField(session, "handle", 0L);
         }
     }
@@ -242,7 +265,7 @@ public class ScreenTest {
             session.muted = false;
             panel.refresh();
             render(panel.body, "channelsLive");
-            ListView tree = (ListView) panel.body.getChildAt(2);
+            ListView tree = (ListView) ((DockLayout) panel.body.getChildAt(2)).getChildAt(0);
             assertEquals(9, tree.getCount());
             assertNull(find(tree, "Алина"));
             View squad = (View) find(tree, "Эскадрилья").getParent();
@@ -272,7 +295,7 @@ public class ScreenTest {
             assertEquals(0, levels.levels().length());
             volumeDialog.dismiss();
             render(panel.body, "volumeClosed");
-            int heightWithButton = tree.getHeight();
+            int heightWithButton = tree.getHeight() - tree.getPaddingBottom();
             View talk = find(panel.body, "Удерживайте, чтобы говорить");
             assertTrue(talk.isShown());
             View dock = find(panel.body, "Управление голосом");
@@ -288,7 +311,7 @@ public class ScreenTest {
             panel.refresh();
             render(panel.body, "voiceChannels");
             assertEquals(View.GONE, talk.getVisibility());
-            assertTrue(tree.getHeight() >= heightWithButton + talk.getHeight());
+            assertTrue(tree.getHeight() - tree.getPaddingBottom() >= heightWithButton + talk.getHeight());
             assertNull(find(panel.body, "Уровень микрофона"));
             assertTrue(find(panel.body, "Профиль").isShown());
             find(panel.body, "Профиль").performClick();
@@ -369,6 +392,42 @@ public class ScreenTest {
         }
     }
 
+    @Test public void controlsClearNavigationAndLastChannelRemainsReachable() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            VoiceService service = new VoiceService();
+            var state = new JSONObject("""
+                {"name":"Орбита","uid":"test","me":1,"room":1,"canTalk":true,
+                "channels":[],"clients":[{"id":1,"db":10,"channel":1,"name":"Саша",
+                "muted":false,"deaf":false,"away":false}]}
+                """);
+            String[] names = {"Флудилка", "Star Citizen", "Space Marine 2", "The Elder Scrolls Online",
+                    "Аллоды", "Helldivers 2", "Кают-компания", "Отряд Альфа", "Отряд Бета",
+                    "Эскадрилья", "Арена", "Команда 1", "Команда 2", "Музыка", "Отошёл"};
+            for (int i = 0; i < names.length; i++) {
+                state.getJSONArray("channels").put(new JSONObject().put("id", i + 1).put("order", i)
+                        .put("parent", 0).put("name", names[i]).put("locked", false).put("codec", "OpusVoice"));
+            }
+            service.rooms = new Rooms(state);
+            service.sound = new SoundSettings(activity.getSharedPreferences("test", 0));
+            service.audio = new AudioEngine(activity, 0, message -> fail(message));
+            service.audio.route = new AudioEngine.Route(0, 1, true, false, false);
+            var panel = new ChannelPanel(new Ui(activity), service, () -> {}, scope -> {});
+            activity.setContentView(panel.body);
+            panel.refresh();
+            panel.navigationInset(96);
+            render(panel.body, "dock");
+            View dock = find(panel.body, "Управление голосом");
+            assertEquals(96 + 16, panel.body.getHeight() - (screenTop(dock) - screenTop(panel.body) + dock.getHeight()));
+            var tree = (ListView) ((DockLayout) panel.body.getChildAt(2)).getChildAt(0);
+            assertTrue(tree.canScrollVertically(1));
+            tree.setSelection(tree.getCount() - 1);
+            render(panel.body, "dockEnd");
+            View last = find(tree, "Отошёл");
+            assertTrue(screenTop(last) + last.getHeight() < screenTop(dock));
+        }
+    }
+
     @Test public void chatTabsSendToTheIntendedDestination() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             Activity activity = controller.get();
@@ -429,6 +488,8 @@ public class ScreenTest {
             panel.meter();
             assertTrue(find(panel.body, "Выключить микрофон").isActivated());
             render(panel.body, "voiceChat");
+            View last = find(panel.body, "Я на месте. Подожду у ангара.");
+            assertTrue(screenTop(last) + last.getHeight() < screenTop(find(panel.body, "Сообщение в комнату")));
             org.robolectric.util.ReflectionHelpers.setField(service.audio, "speechUntil", 0L);
             panel.meter();
             assertFalse(find(panel.body, "Выключить микрофон").isActivated());

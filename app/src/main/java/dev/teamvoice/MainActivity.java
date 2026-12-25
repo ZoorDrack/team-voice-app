@@ -60,10 +60,15 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         root.setBackgroundColor(BG);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
+            getWindow().setNavigationBarContrastEnforced(false);
+            getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                boolean underNav = panel != null && root.getChildAt(0) == panel.body
+                        && !insets.isVisible(WindowInsets.Type.ime());
+                if (panel != null) panel.navigationInset(underNav ? safe.bottom : 0);
+                view.setPadding(safe.left, safe.top, safe.right, underNav ? 0 : safe.bottom);
                 return insets;
             });
         }
@@ -129,6 +134,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         root.removeAllViews();
         int width = getResources().getConfiguration().screenWidthDp > 600 ? ui.dp(560) : -1;
         root.addView(content, width, -1);
+        root.requestApplyInsets();
     }
 
     @Override public void refresh() {

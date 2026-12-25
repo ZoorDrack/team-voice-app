@@ -34,6 +34,7 @@ final class ChatPanel {
 
     final LinearLayout tabs, body;
     private final Ui ui;
+    private final LinearLayout composer, empty;
     private final ChatLog log;
     private final BiPredicate<Long, String> submit;
     private final Consumer<Boolean> visibility;
@@ -140,7 +141,7 @@ final class ChatPanel {
             }
         });
         timeline.addView(list);
-        LinearLayout empty = ui.line(true);
+        empty = ui.line(true);
         empty.setGravity(Gravity.CENTER);
         empty.addView(ui.image(R.drawable.chat, SUB, 32), ui.dp(32), ui.dp(32));
         ui.gap(empty, 10);
@@ -154,7 +155,7 @@ final class ChatPanel {
         list.setEmptyView(empty);
         ui.fill(body, timeline);
 
-        LinearLayout composer = ui.line(false);
+        composer = ui.line(false);
         ui.pad(composer, 14, 8);
         input = ui.field("Сообщение", R.drawable.chat, InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setCompoundDrawables(null, null, null, null);
@@ -185,6 +186,19 @@ final class ChatPanel {
                 enableSend();
             }
         });
+    }
+
+    void attachComposer(LinearLayout overlay) {
+        body.removeView(composer);
+        ui.add(overlay, composer, 0);
+        composer.setVisibility(View.GONE);
+        list.setClipToPadding(false);
+    }
+
+    void bottomInset(int bottom) {
+        int pad = bottom + ui.dp(8);
+        if (list.getPaddingBottom() != pad) list.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), pad);
+        if (empty.getPaddingBottom() != bottom) empty.setPadding(0, 0, 0, bottom);
     }
 
     boolean open() { return tab != TREE; }
@@ -231,6 +245,7 @@ final class ChatPanel {
             ui.activity.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
         }
         body.setVisibility(open() ? View.VISIBLE : View.GONE);
+        composer.setVisibility(open() ? View.VISIBLE : View.GONE);
         visibility.accept(open());
         restoring = true;
         input.setError(null);

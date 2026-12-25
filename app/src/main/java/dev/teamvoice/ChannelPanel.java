@@ -34,6 +34,7 @@ final class ChannelPanel {
     private final FrameLayout profile;
     private int micState;
     private final ListView list;
+    private final DockLayout surface;
     private final ChatPanel chat;
     private final LinearLayout destinationRow, recipient;
     private final View tabGap;
@@ -103,8 +104,6 @@ final class ChannelPanel {
         list.setSelector(android.R.color.transparent);
         ui.pad(list, 12, 0);
         list.setAdapter(adapter);
-        ui.fill(body, list);
-        ui.fill(body, chat.body);
 
         LinearLayout dock = ui.line(true);
 
@@ -153,7 +152,11 @@ final class ChannelPanel {
         dock.addView(talk, talkSize);
         LinearLayout island = ui.line(false);
         island.setContentDescription("Управление голосом");
-        island.setBackground(ui.box(PANEL, 36, 0));
+        var shell = ui.box(PANEL, 36, 0x384f678a);
+        shell.setOrientation(android.graphics.drawable.GradientDrawable.Orientation.TL_BR);
+        shell.setColors(new int[]{0xf3232f45, 0xfa172238});
+        island.setBackground(shell);
+        island.setElevation(ui.dp(3));
         island.setBaselineAligned(false);
         ui.pad(island, 5, 7);
         slot(island, ui.action(R.drawable.room, "Устройства звука", TEXT,
@@ -167,7 +170,8 @@ final class ChannelPanel {
         profile.setFocusable(true);
         slot(island, profile);
         ui.add(dock, island, 62);
-        ui.add(body, dock, 0);
+        surface = new DockLayout(ui, list, chat, dock);
+        ui.fill(body, surface);
     }
 
     private void slot(LinearLayout island, View action) {
@@ -225,6 +229,8 @@ final class ChannelPanel {
             pickPhoto.accept("avatar:" + session);
         });
     }
+
+    void navigationInset(int bottom) { surface.navigationInset(bottom); }
 
     boolean closeChat() { return chat.close(); }
     void showChat(long channel) { chat.showChat(channel); }
