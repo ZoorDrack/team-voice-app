@@ -13,16 +13,10 @@ import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.text.Editable;
-import android.text.TextWatcher;
-import android.text.InputFilter;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -37,11 +31,12 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     private SharedPreferences prefs;
     private VoiceService service;
     private LinearLayout root;
-    private ScrollView login;
-    private EditText address, nickname;
-    private PasswordField password;
-    private boolean wasActive;
-    private TextView connect, identity, status;
+    private ServerBook book;
+    private PasswordStore secrets;
+    private ServerEditor editor;
+    private Login pendingLogin;
+    private boolean launch, loading;
+    private int generation;
     private ChannelPanel panel;
     private boolean visible;
 
@@ -74,8 +69,9 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             });
         }
         setContentView(root);
-        login = buildLogin();
-        bindPassword();
+        book = new ServerBook(prefs);
+        secrets = new PasswordStore(this);
+        launch = state == null;
         refresh();
         bindService(new Intent(this, VoiceService.class), binding, Context.BIND_AUTO_CREATE);
     }
@@ -88,6 +84,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
 
     @Override protected void onPause() {
         if (service != null) service.hold(false);
+        if (editor != null) editor.hideSecrets();
         super.onPause();
     }
 
@@ -107,133 +104,268 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         super.onDestroy();
     }
 
-    private void bindPassword() {
-        if (service != null && service.active()) return;
-        try { password.bind(Endpoint.parse(address.getText().toString()).scope()); }
-        catch (IllegalArgumentException invalid) { password.bind(""); }
-    }
-
-    private void updateButton() {
-        connect.setEnabled(service != null && service.ready() && password.ready());
-        connect.setAlpha(connect.isEnabled() ? 1 : .5f);
+    private void screen(View content) {
+        if (root.getChildAt(0) == content) return;
+        root.removeAllViews();
+        int width = getResources().getConfiguration().screenWidthDp > 600 ? ui.dp(560) : -1;
+        root.addView(content, width, -1);
     }
 
     @Override public void refresh() {
-        boolean busy = service != null && service.active();
-        if (busy && !wasActive) password.bind("");
-        if (!busy && wasActive) bindPassword();
-        wasActive = busy;
-        if (service != null && service.rooms != null) {
-            if (panel == null) {
-                root.removeAllViews();
-                panel = new ChannelPanel(ui, service, this::sound, this::pickPhoto);
-                ui.fill(root, panel.body);
-                setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
-            }
-            panel.refresh();
-        } else {
-            if (root.getChildAt(0) != login) {
+        if (service != null && service.active()) {
+            launch = false;
+            editor = null;
+            if (service.rooms != null) {
+                if (panel == null) {
+                    panel = new ChannelPanel(ui, service, this::sound, this::pickPhoto);
+                    screen(panel.body);
+                    setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
+                }
+                panel.refresh();
+            } else {
                 panel = null;
-                root.removeAllViews();
-                int width = getResources().getConfiguration().screenWidthDp > 560 ? ui.dp(540) : -1;
-                root.addView(login, width, -1);
-                setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+                LinearLayout progress = ui.line(true);
+                ui.pad(progress, 24, 24);
+                progress.setGravity(Gravity.CENTER);
+                progress.addView(new android.widget.ProgressBar(this));
+                ui.gap(progress, 20);
+                progress.addView(ui.text(service.status, 18, TEXT, true));
+                ui.gap(progress, 24);
+                ui.add(progress, ui.button("Отменить подключение", TILE, TEXT, v -> service.disconnect("")), 0);
+                screen(progress);
             }
-
-            address.setEnabled(!busy);
-            nickname.setEnabled(!busy);
-            password.enable(!busy);
-            updateButton();
-            connect.setText(busy ? "Отменить подключение" : "Подключиться");
-            connect.setCompoundDrawables(null, null, busy ? null : ui.icon(R.drawable.arrow, TEXT, 22), null);
-            identity.setText(service == null ? "Подготовка…" : service.identityLabel);
-            identity.setEnabled(!busy && service != null && !service.identityBusy);
-            status.setText(service == null ? "" : service.status);
-            status.setTextColor(busy ? ACCENT : RED);
+            return;
         }
+        panel = null;
+        setVolumeControlStream(AudioManager.USE_DEFAULT_STREAM_TYPE);
+        if (editor != null) {
+            editor.update(service);
+            screen(editor.body);
+            return;
+        }
+        if (visible && launch && service != null && service.ready()) {
+            launch = false;
+            for (ServerBook.Profile p : book.all()) if (p.auto) {
+                open(p);
+                return;
+            }
+        }
+        screen(home());
     }
 
     @Override public void meter() { if (panel != null) panel.meter(); }
     @Override public void notice(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
 
-    private ScrollView buildLogin() {
+    private ScrollView home() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout page = ui.line(true);
-        ui.pad(page, 20, 12);
-        page.setFocusableInTouchMode(true);
-        page.requestFocus();
+        ui.pad(page, 17, 14);
         scroll.addView(page);
-        LinearLayout top = ui.line(false);
-        ui.brand(top);
-        top.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> sound()),
-                ui.dp(46), ui.dp(46));
-        ui.add(page, top, 0);
+        LinearLayout bar = ui.line(false);
+        ui.brand(bar);
+        bar.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> sound()), ui.dp(44), ui.dp(44));
+        ui.add(page, bar, 0);
+        ui.gap(page, 24);
+        LinearLayout heading = ui.line(false);
+        ui.fill(heading, ui.text("Мои серверы", 25, TEXT, true));
+        android.widget.ImageView add = ui.action(R.drawable.add, "Добавить сервер", TEXT, v -> edit(null));
+        add.setBackground(ui.touch(BLUE, 14));
+        heading.addView(add, ui.dp(44), ui.dp(44));
+        ui.add(page, heading, 0);
         ui.gap(page, 14);
-        LinearLayout hero = ui.line(true);
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setBackground(ui.artwork.builtIn(0, 16));
-        ui.pad(hero, 18, 16);
-        TextView heading = ui.text("Подключение", 26, TEXT, true);
-        ui.shadow(heading);
-        ui.add(hero, heading, 0);
-        TextView subtitle = ui.text("Голосовой сервер TeamSpeak", 14, TEXT, false);
-        ui.shadow(subtitle);
-        ui.add(hero, subtitle, 0);
-        ui.add(page, hero, 110);
-        ui.gap(page, 22);
-        address = input(page, "АДРЕС СЕРВЕРА", "voice.example.org:9987", R.drawable.server,
-                InputType.TYPE_TEXT_VARIATION_URI);
-        address.setText(prefs.getString("address", ""));
-        nickname = input(page, "НИКНЕЙМ", "Ваше имя", R.drawable.person, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        nickname.setFilters(new InputFilter[]{new InputFilter.LengthFilter(30)});
-        nickname.setText(prefs.getString("name", ""));
-        ui.add(page, ui.label("ПАРОЛЬ СЕРВЕРА"), 0);
-        ui.gap(page, 7);
-        password = new PasswordField(ui, page, "Если требуется");
-        password.onReady = this::updateButton;
-        address.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable text) { bindPassword(); }
-        });
-        password.input.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        password.input.setOnEditorActionListener((v, action, key) -> {
-            if (action != EditorInfo.IME_ACTION_DONE) return false;
-            submit();
-            return true;
-        });
-        ui.gap(page, 6);
-        connect = ui.button("Подключиться", BLUE, TEXT, v -> submit());
-        ui.pad(connect, 18, 15);
-        ui.add(page, connect, 0);
-        status = ui.text("", 14, RED, false);
-        status.setGravity(Gravity.CENTER);
-        status.setMinHeight(ui.dp(36));
-        ui.add(page, status, 0);
+        var profiles = book.all();
+        if (profiles.isEmpty()) {
+            LinearLayout empty = ui.line(true);
+            empty.setBackground(ui.box(PANEL, 18, 0));
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            ui.pad(empty, 20, 32);
+            empty.addView(ui.image(R.drawable.bookmark, ACCENT, 40), ui.dp(40), ui.dp(40));
+            ui.gap(empty, 16);
+            empty.addView(ui.text("Первое подключение", 18, TEXT, true));
+            ui.gap(empty, 6);
+            TextView detail = ui.text("Сохраните адрес TeamSpeak и ник, чтобы входить одним нажатием.", 14, SUB, false);
+            detail.setGravity(Gravity.CENTER);
+            ui.add(empty, detail, 0);
+            ui.gap(empty, 24);
+            ui.add(empty, ui.button("Добавить сервер", BLUE, TEXT, v -> edit(null)), 0);
+            ui.add(page, empty, 0);
+        }
+        for (ServerBook.Profile p : profiles) {
+            LinearLayout card = ui.line(false);
+            ui.pad(card, 13, 14);
+            card.setBackground(ui.touch(PANEL, 15));
+            card.setOnClickListener(v -> open(p));
+            card.setFocusable(true);
+            card.setContentDescription("Подключиться к " + p.label() + ", " + p.nick);
+            card.setOnLongClickListener(v -> { edit(p); return true; });
+            android.widget.ImageView mark = ui.image(R.drawable.layers, p.auto ? ACCENT : SUB, 32);
+            mark.setBackground(ui.box(p.auto ? ACTIVE : BG, 14, 0));
+            ui.pad(mark, 8, 8);
+            card.addView(mark, ui.dp(48), ui.dp(48));
+            ui.gap(card, 12);
+            LinearLayout meta = ui.line(true);
+            ui.add(meta, ui.oneLine(p.label(), 17, TEXT, true), 0);
+            if (!p.address.equals(p.label())) {
+                ui.gap(meta, 3);
+                ui.add(meta, ui.oneLine(p.address, 13, SUB, false), 0);
+            }
+            ui.gap(meta, 5);
+            String line = p.nick + (p.channel.isEmpty() ? "" : "  ·  " + p.channel);
+            TextView connection = ui.oneLine(line, 13, ACCENT, false);
+            if (p.muted) {
+                connection.setCompoundDrawables(ui.icon(R.drawable.muted, RED, 15), null, null, null);
+                connection.setCompoundDrawablePadding(ui.dp(5));
+            }
+            ui.add(meta, connection, 0);
+            if (p.auto) {
+                ui.gap(meta, 6);
+                TextView auto = ui.oneLine("При запуске", 12, 0xff50e6ac, false);
+                auto.setCompoundDrawables(ui.icon(R.drawable.bolt, 0xff50e6ac, 14), null, null, null);
+                auto.setCompoundDrawablePadding(ui.dp(4));
+                ui.add(meta, auto, 0);
+            }
+            ui.fill(card, meta);
+            ui.gap(card, 6);
+            var pencil = ui.action(R.drawable.edit, "Изменить " + p.label(), SUB, v -> edit(p));
+            pencil.setBackground(ui.touch(BG, 12));
+            card.addView(pencil, ui.dp(42), ui.dp(42));
+            ui.add(page, card, 0);
+            ui.gap(page, 10);
+        }
+        if (!profiles.isEmpty()) {
+            TextView hint = ui.text(loading ? "Загрузка данных…" : "Нажмите на сервер для подключения", 13, SUB, false);
+            hint.setGravity(Gravity.CENTER);
+            ui.add(page, hint, 36);
+        }
+        if (service != null && !service.status.isEmpty()) {
+            TextView status = ui.text(service.status, 14, RED, false);
+            ui.pad(status, 2, 8);
+            ui.add(page, status, 0);
+        }
+        ui.gap(page, 20);
         ui.add(page, ui.label("ИДЕНТИФИКАТОР TEAMSPEAK"), 28);
-        identity = ui.oneLine("", 13, SUB, false);
-        identity.setCompoundDrawables(ui.icon(R.drawable.fingerprint, ACCENT, 22), null,
-                ui.icon(R.drawable.next, SUB, 19), null);
-        identity.setCompoundDrawablePadding(ui.dp(10));
-        identity.setBackground(ui.touch(PANEL, 14));
-        identity.setOnClickListener(v -> showIdentity());
-        ui.pad(identity, 14, 15);
-        ui.add(page, identity, 0);
+        TextView id = ui.oneLine(service == null ? "Подготовка…" : service.identityLabel, 13, SUB, false);
+        id.setCompoundDrawables(ui.icon(R.drawable.fingerprint, ACCENT, 22), null,
+                ui.icon(R.drawable.next, SUB, 18), null);
+        id.setCompoundDrawablePadding(ui.dp(10));
+        id.setBackground(ui.touch(PANEL, 14));
+        id.setOnClickListener(v -> showIdentity());
+        id.setEnabled(service != null && !service.identityBusy && !loading);
+        ui.pad(id, 14, 15);
+        ui.add(page, id, 0);
         return scroll;
     }
 
-    private EditText input(LinearLayout page, String label, String hint, int icon, int type) {
-        ui.add(page, ui.label(label), 0);
-        ui.gap(page, 7);
-        EditText input = ui.field(hint, icon, type);
-        ui.add(page, input, 0);
-        ui.gap(page, 17);
-        return input;
+    private void edit(ServerBook.Profile profile) {
+        if (loading) return;
+        launch = false;
+        editor = new ServerEditor(ui, book, profile, this::homeScreen, () -> delete(profile),
+                this::showIdentity, this::save);
+        refresh();
+    }
+
+    private void homeScreen() {
+        if (loading) return;
+        editor = null;
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
+        refresh();
+    }
+
+    @Override public void onBackPressed() {
+        if (editor != null) homeScreen();
+        else super.onBackPressed();
+    }
+
+    private void delete(ServerBook.Profile profile) {
+        if (profile == null || loading) return;
+        new AlertDialog.Builder(this).setTitle("Удалить сервер?")
+                .setMessage(profile.label() + " и пароли этой записи будут удалены с устройства.")
+                .setPositiveButton("Удалить", (d,w) -> save(null, false))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void save(Login login, boolean connect) {
+        if (loading || editor == null) return;
+        ServerBook.Profile before = editor.original;
+        loading = true;
+        editor.saving(true);
+        secrets.editProfile(before, login, () -> {
+            book.save(before, login == null ? null : login.profile);
+            if (isDestroyed()) return;
+            loading = false;
+            if (service != null) service.status = "";
+            homeScreen();
+            if (connect && login != null && visible) connect(login);
+        }, () -> {
+            if (isDestroyed()) return;
+            loading = false;
+            if (editor != null) editor.saving(false);
+            notice("Не удалось сохранить пароли. Проверьте хранилище Android и идентификатор сервера.");
+        });
+    }
+
+    private void open(ServerBook.Profile profile) {
+        if (loading) return;
+        if (service == null || !service.ready()) {
+            notice("Идентификатор ещё не готов");
+            return;
+        }
+        if (profile.prompt || profile.promptRoom) {
+            edit(profile);
+            notice("Для входа введите несохранённый пароль");
+            return;
+        }
+        loading = true;
+        int token = ++generation;
+        screen(home());
+        secrets.open(profile, login -> {
+            if (token != generation || isDestroyed()) return;
+            loading = false;
+            if (visible) connect(login);
+        }, () -> {
+            if (token != generation || isDestroyed()) return;
+            loading = false;
+            notice("Не удалось прочитать пароль. Измените запись сервера.");
+            edit(profile);
+        });
+    }
+
+    private void connect(Login login) {
+        if (service == null || !service.ready() || service.active()) return;
+        if (!login.matches()) {
+            notice("Проверьте сохранённые пароли и идентификатор сервера");
+            edit(login.profile);
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingLogin = login;
+            requestPermissions(Build.VERSION.SDK_INT >= 33 ?
+                    new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS} :
+                    new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO);
+            return;
+        }
+        service.connect(login);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != AUDIO || pendingLogin == null) return;
+        Login login = pendingLogin;
+        pendingLogin = null;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) connect(login);
+        else {
+            notice("Для голосовой связи нужен доступ к микрофону");
+            refresh();
+        }
+    }
+
+    private void sound() {
+        new SoundDialog(ui, prefs, () -> { if (service != null) service.applySettings(); });
     }
 
     private void showIdentity() {
         new AlertDialog.Builder(this).setTitle("Идентификатор TeamSpeak")
-                .setMessage(service.identityLabel + "\n\nМожно импортировать свой файл .ini из TeamSpeak. " +
+                .setMessage(service.identityLabel + "\n\nЭтот идентификатор используется для всех серверов. Можно импортировать свой файл .ini из TeamSpeak. " +
                         "Текущий локальный идентификатор будет заменён. Храните исходный файл в тайне.")
                 .setPositiveButton("Импортировать", (d, which) -> {
                     Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -272,45 +404,4 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         }
     }
 
-    private void submit() {
-        if (service == null || !service.ready() || !password.ready()) return;
-        if (service.active()) {
-            service.disconnect("");
-            return;
-        }
-        String host = address.getText().toString().trim(), name = nickname.getText().toString().trim();
-        Endpoint endpoint;
-        try { endpoint = Endpoint.parse(host); }
-        catch (IllegalArgumentException e) {
-            address.setError("Введите домен или IP и при необходимости порт");
-            address.requestFocus();
-            return;
-        }
-        if (name.length() < 3) {
-            nickname.setError("Не менее трёх символов");
-            nickname.requestFocus();
-            return;
-        }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(Build.VERSION.SDK_INT >= 33 ?
-                    new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS} :
-                    new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO);
-            return;
-        }
-        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
-        prefs.edit().putString("name", name).putString("address", host).apply();
-        service.connect(endpoint, name, password.take());
-        if (!service.active()) bindPassword();
-    }
-
-    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(request, permissions, results);
-        if (request != AUDIO) return;
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) submit();
-        else notice("Для голосовой связи нужен доступ к микрофону");
-    }
-
-    private void sound() {
-        new SoundDialog(ui, prefs, () -> { if (service != null) service.applySettings(); });
-    }
 }

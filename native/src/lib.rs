@@ -1,3 +1,4 @@
+mod avatars;
 mod banners;
 mod session;
 mod voice;
@@ -198,3 +199,24 @@ mod tests {
 
 #[cfg(test)]
 mod loopback;
+
+#[no_mangle]
+pub extern "system" fn Java_dev_teamvoice_Bridge_avatar(
+    mut env: JNIEnv,
+    _: JClass,
+    handle: jlong,
+    name: JString,
+) -> jni::sys::jbyteArray {
+    let Some(session) = get(handle) else {
+        return ptr::null_mut();
+    };
+    let Ok(key) = env.get_string(&name) else {
+        return ptr::null_mut();
+    };
+    let Some(bytes) = session.take_avatar(&String::from(key)) else {
+        return ptr::null_mut();
+    };
+    env.byte_array_from_slice(&bytes)
+        .map(|a| a.into_raw())
+        .unwrap_or(ptr::null_mut())
+}

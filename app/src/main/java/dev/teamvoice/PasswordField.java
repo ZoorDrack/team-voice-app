@@ -4,6 +4,7 @@ import android.text.InputType;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -13,7 +14,9 @@ final class PasswordField {
     private final PasswordStore store;
     private String scope = "", pin = "";
     private int generation;
-    private boolean restoring;
+    private boolean restoring, shown, restored;
+    private final boolean editing;
+    private ImageView eye;
     private boolean enabled = true;
     private boolean loading;
     Runnable onReady = () -> {};
@@ -24,10 +27,11 @@ final class PasswordField {
 
     PasswordField(Ui ui, LinearLayout parent, String hint, PasswordStore store) {
         this.store = store;
+        this.editing = parent == null;
         input = ui.field(hint, R.drawable.lock, InputType.TYPE_TEXT_VARIATION_PASSWORD);
         input.setSaveEnabled(false);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        ui.add(parent, input, 0);
+        if (parent != null) ui.add(parent, input, 0);
         remember = new CheckBox(ui.activity);
         remember.setText("Запомнить пароль");
         remember.setTextColor(Ui.TEXT);
@@ -35,12 +39,13 @@ final class PasswordField {
         remember.setPadding(ui.dp(6), 0, 0, 0);
         remember.setOnCheckedChangeListener((box, checked) -> {
             if (!restoring && !checked && !scope.isEmpty()) {
-                store.forget(scope);
-                if (!pin.isEmpty()) input.setText("");
+                if (!editing) store.forget(scope);
+                if (restored) input.setText("");
+                restored = false;
                 pin = "";
             }
         });
-        ui.add(parent, remember, 46);
+        if (parent != null) ui.add(parent, remember, 46);
     }
 
     void bind(String key) {
@@ -48,6 +53,8 @@ final class PasswordField {
         int token = ++generation;
         scope = key;
         pin = "";
+        restored = false;
+        hide();
         input.setText("");
         restoring = true;
         remember.setChecked(false);
@@ -59,6 +66,7 @@ final class PasswordField {
         store.load(scope, entry -> {
             if (token != generation) return;
             if (entry != null) {
+                restored = true;
                 pin = entry.pin;
                 input.setText(entry.password);
                 remember.setChecked(true);
@@ -85,9 +93,27 @@ final class PasswordField {
         remember.setEnabled(value && !loading);
     }
 
+    void visibility(ImageView toggle, Ui ui) {
+        toggle.setOnClickListener(v -> {
+            shown = !shown;
+            input.setTransformationMethod(shown ? null : android.text.method.PasswordTransformationMethod.getInstance());
+            input.setSelection(input.length());
+            toggle.setImageDrawable(ui.icon(shown ? R.drawable.eye : R.drawable.hidden, Ui.SUB, 20));
+            toggle.setContentDescription(shown ? "Скрыть пароль" : "Показать пароль");
+        });
+        eye = toggle;
+    }
+
+    void hide() {
+        if (shown && eye != null) eye.performClick();
+    }
+
+    PasswordStore.Entry current() {
+        return new PasswordStore.Entry(scope, input.getText().toString(), pin, remember.isChecked());
+    }
+
     PasswordStore.Entry take() {
-        PasswordStore.Entry entry = new PasswordStore.Entry(scope, input.getText().toString(),
-                pin, remember.isChecked());
+        PasswordStore.Entry entry = current();
         bind("");
         return entry;
     }

@@ -1,3 +1,4 @@
+use crate::avatars;
 use crate::banners::Banners;
 use crate::voice::{Frame, Transmitter};
 use base64::prelude::*;
@@ -28,6 +29,10 @@ pub struct Login {
     identity: String,
     #[serde(default)]
     pin: String,
+    #[serde(default)]
+    channel: String,
+    #[serde(default)]
+    channel_password: String,
     muted: bool,
     deaf: bool,
 }
@@ -38,6 +43,15 @@ pub enum Command {
     #[cfg(test)]
     #[serde(skip)]
     CreateTestChannel,
+    Avatar {
+        key: String,
+    },
+    #[cfg(test)]
+    #[serde(skip)]
+    UploadTestAvatar,
+    #[cfg(test)]
+    #[serde(skip)]
+    AnnounceTestAvatar,
     Move {
         channel: u64,
         password: String,
@@ -64,6 +78,7 @@ pub struct Session {
     pub stop: Notify,
     pub audio: Mutex<AudioHandler<u16>>,
     pub events: Mutex<VecDeque<Value>>,
+    avatars: Mutex<VecDeque<(String, Vec<u8>)>>,
 }
 
 pub fn identity_info(id: &Identity) -> Value {
@@ -93,10 +108,26 @@ fn describe(err: tsclientlib::Error) -> String {
     }
 }
 
-fn issue(con: &mut Connection, cmd: Command) -> Result<(), String> {
+fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandle, String> {
     let book = con.get_state().map_err(describe)?;
     let missing = "Участник уже вышел";
     let packet = match cmd {
+        Command::Avatar { .. } => unreachable!(),
+        #[cfg(test)]
+        Command::UploadTestAvatar => unreachable!(),
+        #[cfg(test)]
+        Command::AnnounceTestAvatar => {
+            let mut p = OutCommand::new(
+                Direction::C2S,
+                Flags::empty(),
+                PacketType::Command,
+                "clientupdate",
+            );
+            p.write_arg("client_away", &1);
+            p.write_arg("client_away_message", &"Test");
+            p.write_arg("client_flag_avatar", &"e44e7ecfec99356632c13cd3eaa3e250");
+            p
+        }
         #[cfg(test)]
         Command::CreateTestChannel => book.server.add_channel(
             tsclientlib::data::ChannelOptions::new("TeamVoice test")
@@ -138,8 +169,7 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<(), String> {
             }
         }
     };
-    packet.send_with_result(con).map_err(describe)?;
-    Ok(())
+    packet.send_with_result(con).map_err(describe)
 }
 
 fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
@@ -160,7 +190,8 @@ fn snapshot(con: &Connection, banners: &Banners) -> Option<Value> {
     let clients: Vec<_> = book.clients.values().map(|c| json!({
         "id":c.id.0, "channel":c.channel.0, "name":c.name, "db":c.database_id.0,
         "muted":c.input_muted || !c.input_hardware_enabled,
-        "deaf":c.output_muted || !c.output_hardware_enabled, "away": c.away_message.is_some()
+        "deaf":c.output_muted || !c.output_hardware_enabled, "away": c.away_message.is_some(), "awayText":c.away_message.as_deref().unwrap_or_default(),
+        "avatar":avatars::key(c).unwrap_or_default()
     })).collect();
     Some(json!({"type":"state","name":book.server.name,
         "uid":con.get_server_key().ok()?.get_uid(), "banner":book.server.hostbanner_gfx_url, "me":own.id.0, "room":own.channel.0,
@@ -177,6 +208,7 @@ impl Session {
             stop: Notify::new(),
             audio: Mutex::new(AudioHandler::new()),
             events: Mutex::new(VecDeque::new()),
+            avatars: Mutex::new(VecDeque::new()),
         });
         let worker = session.clone();
         std::thread::spawn(move || {
@@ -195,6 +227,12 @@ impl Session {
             worker.emit(json!({"type":"closed","text":reason}));
         });
         session
+    }
+
+    pub fn take_avatar(&self, name: &str) -> Option<Vec<u8>> {
+        let mut ready = self.avatars.lock().ok()?;
+        let i = ready.iter().position(|(key, _)| key == name)?;
+        Some(ready.remove(i)?.1)
     }
 
     fn emit(&self, value: Value) {
@@ -235,10 +273,23 @@ impl Session {
         if !login.password.is_empty() {
             options = options.password(login.password);
         }
+        if !login.channel.is_empty() {
+            options = options.channel(login.channel);
+            if !login.channel_password.is_empty() {
+                options = options.channel_password(login.channel_password);
+            }
+        }
         let mut con = options.connect().map_err(describe)?;
         let mut tx = Transmitter::default();
         let mut banners: Option<Arc<Mutex<Banners>>> = None;
         let mut dirty = false;
+        let mut last_state = None;
+        let mut downloads = avatars::Downloads::default();
+        let mut files = futures::stream::FuturesUnordered::new();
+        let mut transfer = time::interval(Duration::from_millis(850));
+        transfer.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let mut requests = std::collections::HashSet::new();
+        let mut last_info = None;
         let mut refresh = time::interval(Duration::from_millis(90));
         refresh.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
         loop {
@@ -256,16 +307,36 @@ impl Session {
                         let mut images = banners.lock().unwrap();
                         if dirty || images.changed {
                             if let Some(state) = snapshot(&con, &images) {
-                                self.emit(state);
+                                // Connection-info replies update bookkeeping too. Do not
+                                // replace the room list when only metrics have changed.
+                                if last_state.as_ref() != Some(&state) {
+                                    last_state = Some(state.clone());
+                                    self.emit(state);
+                                }
                                 dirty = false;
                                 images.changed = false;
                             }
                         }
                     }
                 }
+                _ = transfer.tick(), if !downloads.queue.is_empty() && files.len() < 2 => downloads.start(&mut con),
+                Some(done) = files.next(), if !files.is_empty() => {
+                    if let Some((key, bytes)) = done {
+                        let mut ready = self.avatars.lock().unwrap();
+                        if ready.len() >= 4 { ready.pop_front(); }
+                        self.emit(json!({"type":"avatar","key":key}));
+                        ready.push_back((key,bytes));
+                    }
+                }
                 Some(cmd) = commands.recv() => {
-                    if let Err(error) = issue(&mut con, cmd) {
-                        self.emit(json!({"type":"notice","text":error}));
+                    match cmd {
+                        Command::Avatar { key } => downloads.request(key),
+                        #[cfg(test)]
+                        Command::UploadTestAvatar => { con.upload_file(ChannelId(0), "/avatar", None, crate::loopback::AVATAR.len() as u64, true, false).map_err(describe)?; }
+                        _ => match issue(&mut con, cmd) {
+                            Ok(h) => { requests.insert(h); },
+                            Err(error) => self.emit(json!({"type":"notice","text":error})),
+                        }
                     }
                 }
                 Some(frame) = frames.recv() => tx.send(&mut con, frame)?,
@@ -294,14 +365,42 @@ impl Session {
                             let _ = audio.handle_packet(from, packet);
                         }
                     }
+                    StreamItem::NetworkStatsUpdated => {
+                        if let Some(value) = stats(&mut con, &mut last_info) {
+                            self.emit(value);
+                        }
+                    }
+                    StreamItem::FileDownload(handle, file) => {
+                        if let Some((key, _)) = downloads.pending.remove(&handle) {
+                            files.push(avatars::read(key, file));
+                        }
+                    }
+                    #[cfg(test)]
+                    StreamItem::FileUpload(_, mut file) => {
+                        use tokio::io::AsyncWriteExt;
+                        file.stream.write_all(crate::loopback::AVATAR).await.unwrap();
+                        file.stream.shutdown().await.unwrap();
+                        self.emit(json!({"type":"uploaded"}));
+                    }
+                    StreamItem::FiletransferFailed(handle, _error) => {
+                        downloads.pending.remove(&handle);
+                        #[cfg(test)]
+                        eprintln!("Test transfer: {_error}");
+                    }
                     StreamItem::DisconnectedTemporarily(_) => {
+                        last_info = None;
+                        last_state = None;
+                        requests.clear();
+                        files.clear();
+                        downloads = avatars::Downloads::default();
                         tx = Transmitter::default();
                         self.audio.lock().unwrap().reset();
                         banners = None;
                         dirty = false;
                         self.emit(json!({"type":"retry"}));
                     }
-                    StreamItem::MessageResult(_, Err(error)) => {
+                    StreamItem::MessageResult(h, Ok(())) => { requests.remove(&h); }
+                    StreamItem::MessageResult(h, Err(error)) if requests.remove(&h) => {
                         let text = if error.error == TsError::ChannelInvalidPassword {
                             "Неверный пароль канала".to_string()
                         } else { error.to_string() };
@@ -320,4 +419,26 @@ impl Session {
             }
         }
     }
+}
+
+fn stats(con: &mut Connection, last_info: &mut Option<time::Instant>) -> Option<Value> {
+    let book = con.get_state().ok()?;
+    let me = book.own_client;
+    let data = book.clients.get(&me)?.connection_data.as_ref();
+    let net = con.get_network_stats().ok()?;
+    let value = json!({
+        "type":"stats", "ping":net.rtt.as_secs_f64()*1000.0,
+        "deviation":net.rtt_dev.as_secs_f64()*1000.0, "incoming":net.get_packetloss_s2c_total()*100.0,
+        "outgoing":data.map(|d| d.client_to_server_packetloss_total*100.0),
+        "idle":data.map(|d| d.idle_time.whole_seconds()),
+    });
+    if last_info.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+        use tsclientlib::messages::c2s::{
+            OutClientConnectionInfoRequestMessage as Get,
+            OutClientConnectionInfoRequestPart as Part,
+        };
+        let _ = Get::new(&mut std::iter::once(Part { client_id: me })).send(con);
+        *last_info = Some(time::Instant::now());
+    }
+    Some(value)
 }

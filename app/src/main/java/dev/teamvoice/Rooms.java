@@ -43,7 +43,7 @@ final class Rooms {
     static final class Peer {
         final int id;
         final long db, channel;
-        final String name;
+        final String name, avatar, awayText;
         final boolean muted, deaf, away;
 
         Peer(JSONObject p) throws JSONException {
@@ -54,6 +54,8 @@ final class Rooms {
             muted = p.getBoolean("muted");
             deaf = p.getBoolean("deaf");
             away = p.getBoolean("away");
+            awayText = p.optString("awayText");
+            avatar = p.optString("avatar");
         }
     }
 
@@ -97,6 +99,22 @@ final class Rooms {
         final Channel channel;
         final int depth;
         Row(Channel c, int depth) { this.channel = c; this.depth = depth; }
+    }
+
+    String path(Channel c) {
+        String name = c.name;
+        Set<Long> seen = new HashSet<>();
+        seen.add(c.id);
+        while ((c = channels.get(c.parent)) != null && seen.add(c.id) && seen.size() <= 32) {
+            name = c.name + "/" + name;
+        }
+        return name;
+    }
+
+    boolean inChannel(String target) {
+        Channel c = channels.get(room);
+        return ("/" + room).equals(target) || (c != null && (path(c).equalsIgnoreCase(target)
+                || ("/" + path(c)).equalsIgnoreCase(target)));
     }
 
     String scope(Channel c) {

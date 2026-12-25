@@ -30,6 +30,100 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public class StorageTest {
+    @Test public void profileMigrationSelectionAndRemoval() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        var prefs = app.getSharedPreferences("voice", 0);
+        prefs.edit().putString("address", "voice.example.org").putString("name", "Алиса").commit();
+        ServerBook book = new ServerBook(prefs);
+        ServerBook.Profile a = book.all().get(0);
+        assertEquals("Алиса", a.nick);
+        assertEquals("voice.example.org", a.address);
+        var b = new ServerBook.Profile();
+        b.address = "VOICE.example.org:9987";
+        assertThrows(IllegalArgumentException.class, () -> book.save(null, b));
+        b.address = "voice.example.org:9000";
+        b.auto = true;
+        book.save(null, b);
+        a.auto = true;
+        book.save(a, a);
+        assertTrue(book.find(a.key()).auto);
+        assertFalse(book.find(b.key()).auto);
+        Rooms state = new Rooms(new org.json.JSONObject("""
+            {"uid":"uid1","name":"Server","me":1,"room":2,"canTalk":false,"clients":[],
+            "channels":[{"id":1,"parent":0,"order":0,"name":"A","locked":false,"codec":"OpusVoice"},
+                        {"id":2,"parent":1,"order":0,"name":"B","locked":true,"codec":"OpusVoice"}]}
+            """));
+        book.remember(a, state);
+        assertEquals("Server", book.find(a.key()).label());
+        assertTrue(state.inChannel("A/B"));
+        assertTrue(state.inChannel("/2"));
+        assertFalse(state.inChannel("/1"));
+        assertArrayEquals(new String[]{"A","A/B"}, book.paths(a.key()));
+        book.save(a, null);
+        book.save(b, null);
+        assertTrue(new ServerBook(prefs).all().isEmpty());
+        assertEquals(0, book.paths(a.key()).length);
+    }
+
+    @Test public void profilePasswordsSavedSeparatelyPinnedAndRemoved() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        var key = KeyGenerator.getInstance("AES").generateKey();
+        var vault = new PasswordStore(app, () -> key);
+        var p = new ServerBook.Profile();
+        p.address = "chat.example.org";
+        p.channel = "Клуб";
+        Login login = new Login(p, new PasswordStore.Entry(p.key(), "first", "", true),
+                new PasswordStore.Entry(p.roomKey(), "second", "", true));
+        boolean[] saved = {false};
+        vault.editProfile(null, login, () -> saved[0] = true, () -> fail("save"));
+        await(() -> saved[0]);
+        assertEquals("first", vault.read(p.key()).password);
+        assertEquals("second", vault.read(p.roomKey()).password);
+        vault.write(login.server, "uid");
+        vault.write(login.channel, "uid");
+        Login[] opened = {null};
+        vault.open(p, result -> opened[0] = result, () -> fail("load"));
+        await(() -> opened[0] != null);
+        assertEquals("uid", opened[0].pin());
+        assertTrue(opened[0].matches());
+        Login conflict = new Login(p, opened[0].server, new PasswordStore.Entry(p.roomKey(), "second", "other", true));
+        assertFalse(conflict.matches());
+        saved[0] = false;
+        vault.editProfile(p, null, () -> saved[0] = true, () -> fail("delete"));
+        await(() -> saved[0]);
+        assertNull(vault.read(p.key()));
+        assertNull(vault.read(p.roomKey()));
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void imagesSurviveReopeningAndObsoleteThemesAreIgnored() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        ImageCache disk = new ImageCache(context);
+        String url = "https://example.org/photo.png";
+        Bitmap bitmap = Bitmap.createBitmap(900, 200, Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(0xff339966);
+        disk.write(url, bitmap);
+        assertTrue(disk.file(url).isFile());
+        ImageCache reopened = new ImageCache(context);
+        assertEquals(0xff339966, reopened.read(url, false).getPixel(5, 5));
+        assertEquals(192, reopened.read(url, true).getWidth());
+        assertNull(reopened.read("https://example.org/photo2.png", false));
+        context.getSharedPreferences("artwork", 0).edit().putString("test","theme:3").commit();
+        Artwork art = new Artwork(context);
+        var target = art.forRoom("test", url, false, 10);
+        target.setBounds(0, 0, 900, 200);
+        Bitmap canvasImage = Bitmap.createBitmap(900,200, Bitmap.Config.ARGB_8888);
+        var canvas = new android.graphics.Canvas(canvasImage);
+        await(() -> {
+            target.draw(canvas);
+            return android.graphics.Color.green(canvasImage.getPixel(510,100)) > 110;
+        });
+        var next = art.forRoom("test",url,false,10);
+        next.setBounds(0,0,900,200);
+        next.draw(canvas);
+        assertTrue(android.graphics.Color.green(canvasImage.getPixel(510,100)) > 110);
+    }
+
     private void await(BooleanSupplier condition) throws Exception {
         long end = System.nanoTime() + 5_000_000_000L;
         while (!condition.getAsBoolean() && System.nanoTime() < end) {
@@ -86,7 +180,7 @@ public class StorageTest {
         try (var stream = context.openFileInput(file)) {
             assertEquals(300, Artwork.decode(stream, 1024 * 1024).getHeight());
         }
-        artwork.choose(scope, -1);
+        artwork.reset(scope);
         await(() -> !context.getFileStreamPath(file).exists());
         assertTrue(input.exists());
     }

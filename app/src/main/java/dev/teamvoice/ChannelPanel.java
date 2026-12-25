@@ -36,7 +36,7 @@ final class ChannelPanel {
     private final Set<Long> collapsed = new HashSet<>();
     private Set<Integer> lastSpeakers = new HashSet<>();
     private long currentRoom;
-    private int buttonColor;
+    private int buttonColor, revision = -1;
     final LinearLayout body;
 
     @SuppressLint("ClickableViewAccessibility")
@@ -76,6 +76,12 @@ final class ChannelPanel {
         ui.gap(meta, 3);
         ui.add(meta, summary, 0);
         ui.fill(serverCard, meta);
+        ImageView signal = ui.action(R.drawable.signal, "Статус подключения", 0xff46e5a1,
+                v -> service.network.show(ui));
+        signal.setBackground(ui.touch(0x80111d33, 12));
+        serverCard.addView(signal, ui.dp(40), ui.dp(44));
+        ui.gap(serverCard, 4);
+        serverCard.setOnClickListener(v -> service.network.show(ui));
         ImageView edit = ui.action(R.drawable.photo, "Фон сервера", TEXT, v -> editServer());
         edit.setBackground(ui.touch(0x80111d33, 12));
         serverCard.addView(edit, ui.dp(44), ui.dp(44));
@@ -142,9 +148,9 @@ final class ChannelPanel {
 
     void refresh() {
         Rooms rooms = service.rooms;
-        serverCard.setBackground(ui.artwork.forRoom("header:" + rooms.uid, rooms.banner, 0, false, 13));
+        serverCard.setBackground(ui.artwork.forRoom("header:" + rooms.uid, rooms.banner, false, 13));
         title.setText(rooms.server);
-        summary.setText(ui.activity.getString(R.string.online, rooms.peers.size()));
+        updateSummary();
         boolean moved = rooms.room != currentRoom;
         currentRoom = rooms.room;
         if (moved) {
@@ -170,7 +176,15 @@ final class ChannelPanel {
         meter();
     }
 
+    private void updateSummary() {
+        revision = service.network.revision;
+        String text = ui.activity.getString(R.string.online, service.rooms.peers.size());
+        if (!"—".equals(service.network.ping())) text += "  ·  " + service.network.ping();
+        summary.setText(text);
+    }
+
     void meter() {
+        if (service.rooms != null && revision != service.network.revision) updateSummary();
         AudioEngine engine = service.audio;
         if (engine == null) return;
         Set<Integer> speaking = service.speakers;
@@ -219,8 +233,8 @@ final class ChannelPanel {
         ui.pad(choices, 18, 10);
         AlertDialog dialog = new AlertDialog.Builder(ui.activity).setTitle(name)
                 .setNegativeButton("Отмена", null)
-                .setPositiveButton("По умолчанию", (d, w) -> {
-                    ui.artwork.choose(scope, -1);
+                .setPositiveButton("Сбросить фон", (d, w) -> {
+                    ui.artwork.reset(scope);
                     if (service.rooms != null) refresh();
                 }).create();
         android.widget.ScrollView scroll = new android.widget.ScrollView(ui.activity);
@@ -231,21 +245,6 @@ final class ChannelPanel {
             dialog.dismiss();
             pickPhoto.accept(scope);
         }), 0);
-        String[] titles = {"Горы", "Орбита", "Штурм", "Долина", "Неон", "Гавань"};
-        for (int i = 0; i < Artwork.COUNT; i++) {
-            int strip = i;
-            TextView sample = ui.text(titles[i], 15, TEXT, true);
-            ui.shadow(sample);
-            ui.pad(sample, 12, 5);
-            sample.setBackground(ui.artwork.builtIn(i, 10));
-            sample.setOnClickListener(v -> {
-                ui.artwork.choose(scope, strip);
-                dialog.dismiss();
-                if (service.rooms != null) refresh();
-            });
-            ui.gap(choices, 9);
-            ui.add(choices, sample, 46);
-        }
         dialog.show();
     }
 
@@ -326,9 +325,8 @@ final class ChannelPanel {
             LinearLayout wrap = ui.line(true);
             wrap.setPadding(ui.dp(14 * Math.min(row.depth, 5)), ui.dp(3), 0, ui.dp(4));
             LinearLayout view = ui.line(false);
-            int strip = Math.floorMod((int) (c.id % Artwork.COUNT), Artwork.COUNT);
             String scope = service.rooms.scope(c);
-            view.setBackground(ui.artwork.forRoom(scope, c.banner, strip, here, 11));
+            view.setBackground(ui.artwork.forRoom(scope, c.banner, here, 11));
             view.setForeground(ui.touch(0, 11));
             view.setPadding(ui.dp(9), 0, 0, 0);
             ImageView icon = ui.image(R.drawable.room, TEXT, 16);
@@ -392,13 +390,9 @@ final class ChannelPanel {
             boolean speaking = lastSpeakers.contains(peer.id);
             boolean whispering = lastSpeakers.contains(-peer.id);
             int color = whispering ? AMBER : speaking ? ACCENT : SUB;
-            String initial = peer.name.isEmpty() ? "?" : peer.name.substring(0, peer.name.offsetByCodePoints(0, 1));
-            TextView avatar = ui.text(initial, 14, color, true);
-            avatar.setGravity(Gravity.CENTER);
-            avatar.setBackground(ui.box(speaking ? ACTIVE : PANEL, 16, speaking || whispering ? color : 0));
-            view.addView(avatar, ui.dp(30), ui.dp(30));
-            ui.gap(view, 10);
-            String label = peer.name + (peer.id == service.rooms.me ? "  ·  Вы" : peer.away ? "  ·  Отошёл" : "");
+            view.addView(new AvatarView(ui, service, peer, speaking || whispering, color), ui.dp(40), ui.dp(36));
+            ui.gap(view, 7);
+            String label = peer.name + (peer.id == service.rooms.me ? "  ·  Вы" : "");
             ui.fill(view, ui.oneLine(label, 15, speaking || whispering ? color : peer.id == service.rooms.me ? ACCENT : TEXT, false));
             if (whispering) view.addView(ui.text("Шёпот", 12, AMBER, true));
             if (speaking || whispering || peer.muted || peer.deaf) {

@@ -42,7 +42,9 @@ public final class VoiceService extends Service {
     private IdentityStore identities;
     private JSONObject identity;
     private PasswordStore passwords;
-    private PasswordStore.Entry pendingServer, pendingRoom;
+    private PasswordStore.Entry pendingServer, pendingRoom, pendingStart;
+    private ServerBook book;
+    private ServerBook.Profile profile;
     private PowerManager.WakeLock wake;
     private long handle;
     private boolean held;
@@ -65,6 +67,7 @@ public final class VoiceService extends Service {
     Rooms rooms;
     Rooms.Peer whisper;
     AudioEngine audio;
+    final ConnectionStatus network = new ConnectionStatus();
     final Set<Integer> speakers = new HashSet<>();
 
     @Override public void onCreate() {
@@ -72,6 +75,7 @@ public final class VoiceService extends Service {
         sound = new SoundSettings(getSharedPreferences("voice", MODE_PRIVATE));
         identities = new IdentityStore(this);
         passwords = new PasswordStore(this);
+        book = new ServerBook(getSharedPreferences("voice", MODE_PRIVATE));
         loadIdentity(null);
         NotificationManager notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel(CALLS,
@@ -124,6 +128,7 @@ public final class VoiceService extends Service {
     void listen(Listener target) {
         listener = target;
         if (target == null) {
+            network.dismiss();
             hold(false);
         } else {
             refresh();
@@ -134,10 +139,13 @@ public final class VoiceService extends Service {
     boolean active() { return handle != 0; }
     boolean ready() { return !identityBusy && identity != null; }
 
-    void connect(Endpoint endpoint, String name, PasswordStore.Entry credential) {
-        if (active() || !ready() || !endpoint.scope().equals(credential.scope)) return;
-        pendingServer = credential.remember ? credential : null;
-        muted = false;
+    void connect(Login login) {
+        if (active() || !ready() || !login.matches()) return;
+        profile = login.profile;
+        Endpoint endpoint = Endpoint.parse(profile.address);
+        pendingServer = login.server.remember ? login.server : null;
+        pendingStart = login.channel.remember ? login.channel : null;
+        muted = profile.muted;
         deaf = false;
         held = false;
         status = "Подключение…";
@@ -145,8 +153,9 @@ public final class VoiceService extends Service {
             Intent keepAlive = new Intent(this, VoiceService.class);
             startForegroundService(keepAlive);
             startForeground(1, notification(status));
-            handle = Bridge.open(json("host", endpoint.host, "port", endpoint.port, "name", name,
-                    "password", credential.password, "pin", credential.pin, "identity", identity.optString("key"),
+            handle = Bridge.open(json("host", endpoint.host, "port", endpoint.port, "name", profile.nick,
+                    "channel", profile.channel, "channel_password", login.channel.password,
+                    "password", login.server.password, "pin", login.pin(), "identity", identity.optString("key"),
                     "muted", muted, "deaf", deaf).toString());
             if (!active()) throw new IllegalStateException();
             renewWake.run();
@@ -213,6 +222,18 @@ public final class VoiceService extends Service {
                 main.removeCallbacks(timeout);
                 Rooms updated = new Rooms(event);
                 if (rooms == null || rooms.room != updated.room) held = false;
+                if (profile != null) {
+                    book.remember(profile, updated);
+                    if (rooms == null && !profile.channel.isEmpty() && !updated.inChannel(profile.channel)) {
+                        muted = true;
+                        Bridge.command(handle, json("action", "mute", "mic", true, "sound", deaf).toString());
+                        notice("Исходный канал недоступен. Микрофон выключен.");
+                    }
+                }
+                if (pendingStart != null) {
+                    savePassword(pendingStart, updated.uid);
+                    pendingStart = null;
+                }
                 if (pendingServer != null) {
                     savePassword(pendingServer, updated.uid);
                     pendingServer = null;
@@ -246,7 +267,18 @@ public final class VoiceService extends Service {
                 updateRoute();
                 refresh();
                 break;
+            case "avatar":
+                if (rooms != null) {
+                    String key = event.getString("key");
+                    Artwork.receivedAvatar(getApplicationContext(), rooms.uid, key, Bridge.avatar(handle, key));
+                }
+                break;
+            case "stats":
+                if (rooms != null) network.accept(event);
+                break;
             case "retry":
+                if (rooms != null) Artwork.cancelAvatars(rooms.uid);
+                network.reset();
                 pendingRoom = null;
                 if (whisper != null) cancelWhisper();
                 held = false;
@@ -318,6 +350,11 @@ public final class VoiceService extends Service {
         }
     }
 
+    boolean requestAvatar(String name) {
+        return active() && rooms != null &&
+                Bridge.command(handle, json("action", "avatar", "key", name).toString());
+    }
+
     void message(Rooms.Peer peer, boolean poke, String text) {
         send(json("action", poke ? "poke" : "text", "id", peer.id, "db", peer.db, "text", text));
     }
@@ -381,7 +418,10 @@ public final class VoiceService extends Service {
             audio = null;
         }
         if (active()) Bridge.close(handle);
-        pendingServer = pendingRoom = null;
+        if (rooms != null) Artwork.cancelAvatars(rooms.uid);
+        network.reset();
+        profile = null;
+        pendingServer = pendingRoom = pendingStart = null;
         handle = 0;
         rooms = null;
         whisper = null;

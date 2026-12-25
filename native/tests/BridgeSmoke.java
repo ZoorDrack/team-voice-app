@@ -27,6 +27,7 @@ public class BridgeSmoke {
                 server.receive(packet);
                 if (packet.getLength() < 12) throw new AssertionError("No TeamSpeak handshake");
                 if (Bridge.poll(handle).contains("closed")) throw new AssertionError("Early close");
+                if (Bridge.avatar(handle, "missing") != null) throw new AssertionError("Unexpected avatar");
                 if (!Bridge.play(handle, new short[1920])) throw new AssertionError("Playback");
                 Bridge.capture(handle, new short[960], -1, 0);
                 if (Bridge.command(handle, "{}")) throw new AssertionError("Invalid command");

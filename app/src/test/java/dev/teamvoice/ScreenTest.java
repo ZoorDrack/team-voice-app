@@ -37,11 +37,43 @@ public class ScreenTest {
         try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
             View root = activity.findViewById(android.R.id.content);
-            assertTrue(find(root, "Подключиться").isEnabled());
+            assertNotNull(find(root, "Мои серверы"));
+            render(root, "empty");
+            find(root, "Добавить сервер").performClick();
+            assertTrue(find(root, "Сохранить и войти").isEnabled());
             assertFalse(((CheckBox) find(root, "Запомнить пароль")).isChecked());
-            EditText password = (EditText) find(root, "Если требуется");
+            EditText password = (EditText) find(root, "Пароль сервера");
             assertNotNull(password.getTransformationMethod());
-            render(root, "login");
+            find(root, "Показать пароль").performClick();
+            assertNull(password.getTransformationMethod());
+            find(root, "Скрыть пароль").performClick();
+            ((EditText) find(root, "Как на сервере")).setText("Орбита");
+            ((EditText) find(root, "Домен или IP:порт")).setText("voice.example.org:9987");
+            ((EditText) find(root, "Ваше имя")).setText("Саша");
+            ((EditText) find(root, "По умолчанию")).setText("Флудилка");
+            find(root, "Выключать микрофон при входе").performClick();
+            find(root, "Подключаться при запуске").performClick();
+            await(() -> find(root, "Сохранить").isEnabled());
+            render(root, "editor");
+            find(root, "Сохранить").performClick();
+            await(() -> find(root, "Мои серверы") != null);
+            var book = new ServerBook(activity.getSharedPreferences("voice", 0));
+            assertEquals(1, book.all().size());
+            assertTrue(book.all().get(0).auto);
+            for (String tag : new String[]{"Лобби", "Ночная смена"}) {
+                var p = new ServerBook.Profile();
+                p.title = tag;
+                p.address = (tag.equals("Лобби") ? "play" : "night") + ".example.org";
+                p.nick = "Саша";
+                book.save(null, p);
+            }
+            activity.refresh();
+            render(root, "servers");
+            find(root, "Изменить Лобби").performClick();
+            find(root, "Удалить сервер").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            await(() -> book.all().size() == 2);
+            assertNull(find(root, "Лобби"));
             find(root, "Настройки звука").performClick();
             assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing());
             ShadowAlertDialog.getLatestAlertDialog().dismiss();
@@ -64,17 +96,42 @@ public class ScreenTest {
                 {"id":6,"parent":0,"order":5,"name":"Флудилка","locked":false,"codec":"OpusVoice"}],
                 "clients":[
                 {"id":1,"db":10,"channel":1,"name":"Саша","muted":false,"deaf":false,"away":false},
+                {"id":3,"db":30,"channel":1,"name":"Феликс","avatar":"demo-avatar","muted":false,"deaf":false,"away":true,"awayText":"На обеде"},
                 {"id":2,"db":20,"channel":1,"name":"Кирилл","muted":false,"deaf":false,"away":false}]}
                 """));
             session.audio = new AudioEngine(activity, 0, message -> fail(message));
             session.audio.route = new AudioEngine.Route(0, 1, true, false, false);
             session.speakers.add(2);
+            for (int i = 0; i < 36; i++) session.network.accept(new JSONObject()
+                    .put("incoming", i == 17 ? 1.4 : 0).put("outgoing", 0)
+                    .put("ping", 32 + i % 7).put("deviation", 1.3).put("idle", 148));
+            Bitmap portrait = Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888);
+            portrait.eraseColor(Ui.ACTIVE);
+            new Ui(activity).icon(R.drawable.layers, Ui.ACCENT, 48).draw(new Canvas(portrait));
+            new ImageCache(activity).write("avatar:test:demo-avatar", portrait);
             ChannelPanel panel = new ChannelPanel(new Ui(activity), session, () -> {}, scope -> {});
             activity.setContentView(panel.body);
             panel.refresh();
+            render(panel.body, "ready");
+            AvatarView away = (AvatarView)find(panel.body, "Отошёл · На обеде");
+            await(away::hasImage);
+            Bitmap icon = Bitmap.createBitmap(80, 72, Bitmap.Config.ARGB_8888);
+            away.draw(new Canvas(icon));
+            boolean whiteLetter = false;
+            for (int x = 40; x < 72; x++) for (int y = 41; y < 57; y++) {
+                if (android.graphics.Color.red(icon.getPixel(x,y)) > 200) whiteLetter = true;
+            }
+            assertTrue("AFK badge must contain readable text", whiteLetter);
             render(panel.body, "channels");
             ListView tree = (ListView) panel.body.getChildAt(2);
-            assertEquals(8, tree.getCount());
+            assertEquals(9, tree.getCount());
+            assertNotNull(find(tree, "Отошёл · На обеде"));
+            find(panel.body, "Статус подключения").performClick();
+            var dialogStats = ShadowAlertDialog.getLatestAlertDialog();
+            View status = dialogStats.getWindow().getDecorView();
+            assertNotNull(find(status, "00:02:28"));
+            render((View) find(status, "Статус подключения").getParent(), "status", 690, 700);
+            dialogStats.dismiss();
             session.speakers.clear();
             session.speakers.add(-2);
             panel.meter();
@@ -89,11 +146,11 @@ public class ScreenTest {
             View room = (View) find(tree, "Star Citizen").getParent();
             assertTrue(room.performLongClick());
             var dialog = ShadowAlertDialog.getLatestAlertDialog();
-            find(dialog.getWindow().getDecorView(), "Гавань").performClick();
+            assertNull(find(dialog.getWindow().getDecorView(), "Гавань"));
+            assertNotNull(find(dialog.getWindow().getDecorView(), "Выбрать изображение"));
             String scope = session.rooms.scope(session.rooms.channels.get(1L));
             var saved = activity.getSharedPreferences("artwork", 0);
-            assertEquals("theme:5", saved.getString(scope, ""));
-            assertTrue(room.performLongClick());
+            saved.edit().putString(scope, "theme:5").commit();
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             assertEquals("", saved.getString(scope, ""));
@@ -120,7 +177,18 @@ public class ScreenTest {
     }
 
     private static void render(View view, String name) throws Exception {
-        int w = 780, h = 1580;
+        render(view,name,780,1580);
+    }
+
+    private static void await(java.util.function.BooleanSupplier check) throws Exception {
+        for (int i=0; i<250 && !check.getAsBoolean(); i++) {
+            Thread.sleep(10);
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        }
+        assertTrue(check.getAsBoolean());
+    }
+
+    private static void render(View view, String name, int w, int h) throws Exception {
         view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, w, h);

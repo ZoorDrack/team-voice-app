@@ -1,4 +1,9 @@
 //! Optional test against a locally running, disposable TeamSpeak server.
+pub const AVATAR: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 4, 0,
+    0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 100, 248, 15, 0, 1, 5, 1, 1,
+    39, 24, 227, 102, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
 use crate::session::{identity_info, Command, Session};
 use crate::voice::{Frame, SAMPLES};
 use serde_json::{json, Value};
@@ -24,12 +29,16 @@ impl Client {
     }
 
     fn with_password(name: &str, password: &str, pin: &str) -> Self {
+        Self::at_channel(name, password, pin, "")
+    }
+
+    fn at_channel(name: &str, password: &str, pin: &str, channel: &str) -> Self {
         let id = identity_info(&Identity::create());
         Self(Session::start(
             serde_json::from_value(json!({
                 "host":"127.0.0.1", "port":19987, "identity":id["key"], "name":name,
                 "password":password,"pin":pin,
-                "muted":false, "deaf":false
+                "muted":!channel.is_empty(), "deaf":false,"channel":channel,"channel_password":"test-room"
             }))
             .unwrap(),
         ))
@@ -210,4 +219,60 @@ fn ts6_loopback() {
         }
     }
     println!("Private channel rejected invalid password and accepted correct password");
+    let sample = sender
+        .wait_for(|v| v["type"] == "stats" && v["idle"].is_number() && v["outgoing"].is_number());
+    println!("Connection info: {sample}");
+    if std::env::var_os("TS_TEST_AVATAR").is_some() {
+        listener
+            .0
+            .commands
+            .try_send(Command::UploadTestAvatar)
+            .unwrap();
+        listener.wait_for(|v| v["type"] == "uploaded");
+        std::thread::sleep(Duration::from_millis(400));
+        listener
+            .0
+            .commands
+            .try_send(Command::AnnounceTestAvatar)
+            .unwrap();
+        let change =
+            sender.wait_for(|v| {
+                v["type"] == "state"
+                    && v["clients"].as_array().unwrap().iter().any(|c| {
+                        c["id"] == id && c["avatar"].as_str().is_some_and(|s| !s.is_empty())
+                    })
+            });
+        assert!(change["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == id && c["away"] == true));
+        let key = change["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()["avatar"]
+            .as_str()
+            .unwrap();
+        sender
+            .0
+            .commands
+            .try_send(Command::Avatar { key: key.into() })
+            .unwrap();
+        sender.wait_for(|v| v["type"] == "avatar" && v["key"] == key);
+        assert_eq!(sender.0.take_avatar(key).unwrap(), AVATAR);
+        println!("Avatar received from TS6");
+    }
+    // Allow time between joins on a small loopback server.
+    std::thread::sleep(Duration::from_secs(12));
+    let start = Client::at_channel(
+        "TeamVoiceD",
+        &std::env::var("TS_TEST_PASSWORD").unwrap_or_default(),
+        pin,
+        "TeamVoice test",
+    );
+    let entry = start.wait_for(|v| v["type"] == "state" && v["room"] == channel);
+    assert_eq!(entry["canTalk"], false);
+    println!("Entered preferred channel muted");
 }

@@ -39,86 +39,145 @@ import javax.net.ssl.HttpsURLConnection;
 
 /** Server banners and device-only overrides. No image I/O runs on the voice thread. */
 final class Artwork {
-    // Strip boundaries in the bundled panorama atlas, excluding separator pixels.
-    private static final int[] TOP = {0, 182, 355, 526, 690, 845};
-    private static final int[] BOTTOM = {179, 352, 523, 687, 842, 1024};
-    static final int COUNT = TOP.length;
     private static final int MAX_REMOTE_BYTES = 5 * 1024 * 1024;
     private static final int MAX_LOCAL_BYTES = 20 * 1024 * 1024;
     private static final ExecutorService FETCH = Executors.newFixedThreadPool(2);
     private static final ExecutorService FILES = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(12 * 1024 * 1024) {
+    private static final LruCache<String, Bitmap> CACHE = new LruCache<>(16 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap b) { return b.getAllocationByteCount(); }
     };
-    private static final Map<String, List<WeakReference<Banner>>> WAITING = new HashMap<>();
-    private static final LruCache<String, Long> FAILED = new LruCache<>(80);
-    private static Bitmap atlas;
+    interface Target { void setImage(Bitmap image); }
+    private static final Map<String, List<WeakReference<Target>>> WAITING = new HashMap<>();
+    private static final LruCache<String, Long> FAILED = new LruCache<>(128);
+    // A visible row can still hold an image that no longer fits in the LRU.
+    private static final LruCache<String, WeakReference<Bitmap>> LIVE = new LruCache<>(256);
     private final Context context;
+    private final ImageCache disk;
     private final SharedPreferences prefs;
     private final float scale;
 
     Artwork(Context context) {
         this.context = context.getApplicationContext();
+        disk = new ImageCache(this.context);
         prefs = this.context.getSharedPreferences("artwork", Context.MODE_PRIVATE);
         scale = context.getResources().getDisplayMetrics().density;
-        if (atlas == null) atlas = BitmapFactory.decodeResource(context.getResources(), R.drawable.landscapes);
     }
 
-    Banner builtIn(int strip, int radius) { return new Banner(strip, radius * scale, false); }
-
-    Banner forRoom(String scope, String url, int fallback, boolean selected, int radius) {
+    Banner forRoom(String scope, String url, boolean selected, int radius) {
+        Banner banner = new Banner(radius * scale, selected);
         String choice = prefs.getString(scope, "");
-        if (choice.startsWith("theme:")) {
-            return new Banner(Integer.parseInt(choice.substring(6)), radius * scale, selected);
+        if (choice.startsWith("photo-")) {
+            if (waitFor(choice, banner)) {
+                FILES.execute(() -> {
+                    Bitmap photo = null;
+                    try (InputStream in = context.openFileInput(choice)) {
+                        photo = decode(in, MAX_LOCAL_BYTES);
+                    } catch (IOException | RuntimeException ignored) {}
+                    complete(choice, photo);
+                });
+            }
+        } else if (isHttps(url) && waitFor(url, banner)) {
+            FILES.execute(() -> {
+                Bitmap cached = disk.read(url, false);
+                if (cached != null) {
+                    complete(url, cached);
+                    if (System.currentTimeMillis() - disk.file(url).lastModified() < ImageCache.REFRESH) return;
+                }
+                FETCH.execute(() -> {
+                    Bitmap image = null;
+                    try { image = fetch(url); }
+                    catch (IOException | RuntimeException ignored) {}
+                    if (image != null) {
+                        Bitmap fresh = image;
+                        FILES.execute(() -> disk.write(url, fresh));
+                    }
+                    if (image != null || cached == null) complete(url, image);
+                });
+            });
         }
-        Banner banner = new Banner(fallback, radius * scale, selected);
-        boolean local = choice.startsWith("photo-");
-        String key = local ? choice : url;
-        if (!local && !isHttps(url)) return banner;
+        return banner;
+    }
+
+    private static boolean waitFor(String key, Target target) {
         Bitmap loaded = CACHE.get(key);
+        WeakReference<Bitmap> visible = LIVE.get(key);
+        if (loaded == null && visible != null) loaded = visible.get();
         if (loaded != null) {
-            banner.setImage(loaded);
-            return banner;
+            target.setImage(loaded);
+            return false;
         }
         Long last = FAILED.get(key);
-        if (last != null && android.os.SystemClock.elapsedRealtime() - last < 60000) return banner;
-        List<WeakReference<Banner>> pending = WAITING.get(key);
+        if (last != null && android.os.SystemClock.elapsedRealtime() - last < 60000) return false;
+        List<WeakReference<Target>> pending = WAITING.get(key);
         if (pending != null) {
             pending.removeIf(ref -> ref.get() == null);
-            pending.add(new WeakReference<>(banner));
-            return banner;
+            pending.add(new WeakReference<>(target));
+            return false;
         }
-        if (WAITING.size() >= 48) return banner;
-        List<WeakReference<Banner>> listeners = new ArrayList<>();
-        listeners.add(new WeakReference<>(banner));
+        if (WAITING.size() >= 96) return false;
+        List<WeakReference<Target>> listeners = new ArrayList<>();
+        listeners.add(new WeakReference<>(target));
         WAITING.put(key, listeners);
-        (local ? FILES : FETCH).execute(() -> {
-            Bitmap image = null;
-            try {
-                if (local) {
-                    try (InputStream in = context.openFileInput(key)) {
-                        image = decode(in, MAX_LOCAL_BYTES);
-                    }
-                } else image = fetch(key);
-            } catch (IOException | RuntimeException ignored) {
-                // Keep the offline image when the URL is broken or access has expired.
+        return true;
+    }
+
+    private static void complete(String key, Bitmap image) {
+        MAIN.post(() -> {
+            List<WeakReference<Target>> listeners = WAITING.remove(key);
+            if (image == null) {
+                FAILED.put(key, android.os.SystemClock.elapsedRealtime());
+                return;
             }
-            Bitmap result = image;
-            MAIN.post(() -> {
-                WAITING.remove(key);
-                if (result == null) {
-                    FAILED.put(key, android.os.SystemClock.elapsedRealtime());
+            FAILED.remove(key);
+            CACHE.put(key, image);
+            LIVE.put(key, new WeakReference<>(image));
+            if (listeners == null) return;
+            for (WeakReference<Target> ref : listeners) {
+                Target target = ref.get();
+                if (target != null) target.setImage(image);
+            }
+        });
+    }
+
+    void avatar(VoiceService service, String name, Target target) {
+        if (name.isEmpty() || service.rooms == null) return;
+        String server = service.rooms.uid;
+        String key = "avatar:" + server + ":" + name;
+        if (!waitFor(key, target)) return;
+        List<WeakReference<Target>> request = WAITING.get(key);
+        FILES.execute(() -> {
+            Bitmap cached = disk.read(key, true);
+            if (cached != null) complete(key, cached);
+            else MAIN.post(() -> {
+                if (WAITING.get(key) != request) return;
+                if (service.rooms == null || !server.equals(service.rooms.uid)
+                        || !service.requestAvatar(name)) {
+                    WAITING.remove(key);
                     return;
                 }
-                CACHE.put(key, result);
-                for (WeakReference<Banner> ref : listeners) {
-                    Banner target = ref.get();
-                    if (target != null) target.setImage(result);
-                }
+                MAIN.postDelayed(() -> {
+                    if (WAITING.get(key) == request) complete(key, null);
+                }, 75_000);
             });
         });
-        return banner;
+    }
+
+    static void cancelAvatars(String server) {
+        String prefix = "avatar:" + server + ":";
+        WAITING.keySet().removeIf(key -> key.startsWith(prefix));
+    }
+
+    static void receivedAvatar(Context context, String server, String name, byte[] bytes) {
+        String key = "avatar:" + server + ":" + name;
+        FILES.execute(() -> {
+            Bitmap image = null;
+            if (bytes != null) try {
+                image = decode(new java.io.ByteArrayInputStream(bytes), 1024 * 1024, true);
+            } catch (IOException | RuntimeException ignored) {}
+            complete(key, image);
+            if (image != null) new ImageCache(context).write(key, image);
+        });
     }
 
     static boolean isHttps(String value) {
@@ -159,6 +218,10 @@ final class Artwork {
     }
 
     static Bitmap decode(InputStream input, int limit) throws IOException {
+        return decode(input, limit, false);
+    }
+
+    static Bitmap decode(InputStream input, int limit, boolean avatar) throws IOException {
         ImageBytes buffer = new ImageBytes();
         byte[] block = new byte[16384];
         int n;
@@ -179,6 +242,11 @@ final class Artwork {
         }
         Bitmap decoded = buffer.decode(options);
         if (decoded == null) throw new IOException("Unsupported image");
+        if (avatar) {
+            int side = Math.min(decoded.getWidth(), decoded.getHeight());
+            Bitmap square = Bitmap.createBitmap(decoded, (decoded.getWidth()-side)/2, (decoded.getHeight()-side)/2, side, side);
+            return side <= 192 ? square : Bitmap.createScaledBitmap(square, 192, 192, true);
+        }
         // Keep only the center strip used by the wide header and channel rows.
         int width = decoded.getWidth();
         int height = Math.min(decoded.getHeight(), Math.max(1, width / 3));
@@ -187,15 +255,14 @@ final class Artwork {
         return Bitmap.createScaledBitmap(strip, 1440, Math.max(1, height * 1440 / width), true);
     }
 
-    void choose(String scope, int strip) {
-        replace(scope, strip < 0 ? "" : "theme:" + strip);
-    }
+    void reset(String scope) { replace(scope, ""); }
 
     private void replace(String scope, String key) {
         String previous = prefs.getString(scope, "");
         prefs.edit().putString(scope, key).apply();
         if (previous.startsWith("photo-") && !previous.equals(key)) {
             CACHE.remove(previous);
+            LIVE.remove(previous);
             FILES.execute(() -> context.deleteFile(previous));
         }
     }
@@ -211,6 +278,7 @@ final class Artwork {
                 }
                 MAIN.post(() -> {
                     CACHE.put(name, decoded);
+                    LIVE.put(name, new WeakReference<>(decoded));
                     replace(scope, name);
                     done.accept(true);
                 });
@@ -221,23 +289,23 @@ final class Artwork {
         });
     }
 
-    static final class Banner extends Drawable {
+    static final class Banner extends Drawable implements Target {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Path clip = new Path();
         private final Rect source;
         private final RectF dest = new RectF();
         private final float radius;
         private final boolean selected;
-        private Bitmap image = atlas;
+        private Bitmap image;
         private Shader shade;
 
-        Banner(int strip, float radius, boolean selected) {
+        Banner(float radius, boolean selected) {
             this.radius = radius;
             this.selected = selected;
-            source = new Rect(0, TOP[strip], atlas.getWidth(), BOTTOM[strip]);
+            source = new Rect();
         }
 
-        void setImage(Bitmap bitmap) {
+        @Override public void setImage(Bitmap bitmap) {
             image = bitmap;
             source.set(0, 0, bitmap.getWidth(), bitmap.getHeight());
             layoutImage(getBounds());
@@ -245,6 +313,7 @@ final class Artwork {
         }
 
         private void layoutImage(Rect bounds) {
+            if (image == null) return;
             float factor = Math.max((float) bounds.width() / source.width(),
                     (float) bounds.height() / source.height());
             float x = source.width() * factor / 2, y = source.height() * factor / 2;
@@ -265,12 +334,14 @@ final class Artwork {
             int count = canvas.save();
             canvas.clipPath(clip);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xff172037);
+            paint.setColor(selected ? 0xff1a426c : 0xff1e283e);
             canvas.drawRect(getBounds(), paint);
-            canvas.drawBitmap(image, source, dest, paint);
-            paint.setShader(shade);
-            canvas.drawRect(getBounds(), paint);
-            paint.setShader(null);
+            if (image != null) {
+                canvas.drawBitmap(image, source, dest, paint);
+                paint.setShader(shade);
+                canvas.drawRect(getBounds(), paint);
+                paint.setShader(null);
+            }
             if (selected) {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(radius * .28f);

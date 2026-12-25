@@ -85,6 +85,12 @@ final class PasswordStore {
         if (serverUid.isEmpty() || (!entry.pin.isEmpty() && !entry.pin.equals(serverUid))) {
             throw new GeneralSecurityException("Server identity changed");
         }
+        if (!prefs.edit().putString(entry.scope, encrypt(entry, serverUid)).commit()) {
+            throw new IllegalStateException("Cannot persist password");
+        }
+    }
+
+    private String encrypt(Entry entry, String serverUid) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, keys.get());
         cipher.updateAAD(entry.scope.getBytes(StandardCharsets.UTF_8));
@@ -92,8 +98,47 @@ final class PasswordStore {
         byte[] data = cipher.doFinal(value.toString().getBytes(StandardCharsets.UTF_8));
         JSONObject blob = new JSONObject().put("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                 .put("data", Base64.encodeToString(data, Base64.NO_WRAP));
-        if (!prefs.edit().putString(entry.scope, blob.toString()).commit()) {
-            throw new IllegalStateException("Cannot persist password");
-        }
+        return blob.toString();
+    }
+
+    private Entry loadOrEmpty(String key) throws Exception {
+        Entry value = key.isEmpty() ? null : read(key);
+        return value != null ? value : new Entry(key, "", "", false);
+    }
+
+    void open(ServerBook.Profile profile, Consumer<Login> result, Runnable error) {
+        Handler main = new Handler(Looper.getMainLooper());
+        IO.execute(() -> {
+            try {
+                Login login = new Login(profile, loadOrEmpty(profile.key()), loadOrEmpty(profile.roomKey()));
+                main.post(() -> result.accept(login));
+            } catch (Exception e) { main.post(error); }
+        });
+    }
+
+    // Explicit bookmark saves may precede the first connection. A verified pin is
+    // retained across edits, and added to new credentials after the first login.
+    void editProfile(ServerBook.Profile before, Login after, Runnable success, Runnable error) {
+        Handler main = new Handler(Looper.getMainLooper());
+        IO.execute(() -> {
+            try {
+                var edit = prefs.edit();
+                if (before != null) {
+                    edit.remove(before.key());
+                    if (!before.roomKey().isEmpty()) edit.remove(before.roomKey());
+                }
+                if (after != null) {
+                    if (!after.matches()) throw new GeneralSecurityException();
+                    for (Entry entry : new Entry[]{after.server, after.channel}) {
+                        if (entry.scope.isEmpty()) continue;
+                        if (entry.remember && !entry.password.isEmpty()) {
+                            edit.putString(entry.scope, encrypt(entry, after.pin()));
+                        } else edit.remove(entry.scope);
+                    }
+                }
+                if (!edit.commit()) throw new IllegalStateException();
+                main.post(success);
+            } catch (Exception e) { main.post(error); }
+        });
     }
 }
