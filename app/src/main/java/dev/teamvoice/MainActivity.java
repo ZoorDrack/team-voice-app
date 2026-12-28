@@ -264,45 +264,12 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             ui.add(page, empty, 0);
         }
         for (ServerBook.Profile p : profiles) {
-            LinearLayout card = ui.line(false);
-            ui.pad(card, 13, 14);
-            card.setBackground(ui.touch(PANEL, 15));
-            card.setOnClickListener(v -> open(p));
-            card.setFocusable(true);
-            card.setContentDescription("Подключиться к " + p.label() + ", " + p.nick);
-            card.setOnLongClickListener(v -> { edit(p); return true; });
-            android.widget.ImageView mark = ui.image(R.drawable.layers, p.auto ? ACCENT : SUB, 32);
-            mark.setBackground(ui.box(p.auto ? ACTIVE : BG, 14, 0));
-            ui.pad(mark, 8, 8);
-            card.addView(mark, ui.dp(48), ui.dp(48));
-            ui.gap(card, 12);
-            LinearLayout meta = ui.line(true);
-            ui.add(meta, ui.oneLine(p.label(), 17, TEXT, true), 0);
-            if (!p.address.equals(p.label())) {
-                ui.gap(meta, 3);
-                ui.add(meta, ui.oneLine(p.address, 13, SUB, false), 0);
-            }
-            ui.gap(meta, 5);
-            String line = p.nick + (p.channel.isEmpty() ? "" : "  ·  " + p.channel);
-            TextView connection = ui.oneLine(line, 13, ACCENT, false);
-            if (p.muted) {
-                connection.setCompoundDrawables(ui.icon(R.drawable.muted, RED, 15), null, null, null);
-                connection.setCompoundDrawablePadding(ui.dp(5));
-            }
-            ui.add(meta, connection, 0);
-            if (p.auto) {
-                ui.gap(meta, 6);
-                TextView auto = ui.oneLine("При запуске", 12, 0xff50e6ac, false);
-                auto.setCompoundDrawables(ui.icon(R.drawable.bolt, 0xff50e6ac, 14), null, null, null);
-                auto.setCompoundDrawablePadding(ui.dp(4));
-                ui.add(meta, auto, 0);
-            }
-            ui.fill(card, meta);
-            ui.gap(card, 6);
-            var pencil = ui.action(R.drawable.edit, "Изменить " + p.label(), SUB, v -> edit(p));
-            pencil.setBackground(ui.touch(BG, 12));
-            card.addView(pencil, ui.dp(42), ui.dp(42));
-            ui.add(page, card, 0);
+            var card = new ServerCard(ui, p);
+            card.body.setOnClickListener(v -> open(p));
+            card.body.setFocusable(true);
+            card.body.setOnLongClickListener(v -> { edit(p); return true; });
+            card.action(R.drawable.edit, "Изменить " + p.label(), TEXT, v -> edit(p));
+            ui.add(page, card.body, 0);
             ui.gap(page, 10);
         }
         if (!profiles.isEmpty()) {

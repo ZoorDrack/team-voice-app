@@ -248,6 +248,11 @@ public class ScreenTest {
             var book = new ServerBook(activity.getSharedPreferences("voice", 0));
             assertEquals(1, book.all().size());
             assertTrue(book.all().get(0).auto);
+            String bannerUrl = "https://example.org/orbit.png";
+            new ImageCache(activity).write(bannerUrl, sampleBanner());
+            book.remember(book.all().get(0), new Rooms(new JSONObject("""
+                    {"name":"Орбита","uid":"orbit","me":1,"room":1,"canTalk":true,"channels":[],"clients":[]}
+                    """).put("banner", bannerUrl)));
             for (String tag : new String[]{"Лобби", "Ночная смена"}) {
                 var p = new ServerBook.Profile();
                 p.title = tag;
@@ -256,7 +261,25 @@ public class ScreenTest {
                 book.save(null, p);
             }
             activity.refresh();
+            assertNull(find(root, "При запуске"));
+            View badge = find(root, "Автоподключение");
+            assertNotNull(badge);
+            View logo = (View) badge.getParent();
+            View autoCard = (View) logo.getParent();
+            View otherCard = (View) find(root, "Изменить Лобби").getParent();
+            assertNull(find(otherCard, "Автоподключение"));
+            assertTrue(autoCard.isClickable() && autoCard.isLongClickable());
+            assertTrue(autoCard.getBackground() instanceof Artwork.Banner);
+            await(() -> org.robolectric.util.ReflectionHelpers.getField(autoCard.getBackground(), "image") != null);
             render(root, "servers");
+            assertEquals(otherCard.getHeight(), autoCard.getHeight());
+            assertTrue(badge.getX() > 0 && badge.getX() + badge.getWidth() > logo.getWidth());
+            assertTrue(badge.getY() > 0 && badge.getY() + badge.getHeight() > logo.getHeight());
+            assertTrue(autoCard.performLongClick());
+            await(() -> find(root, "Сохранить").isEnabled());
+            find(root, "Сохранить").performClick();
+            await(() -> find(root, "Мои серверы") != null);
+            assertEquals(ImageCache.id(bannerUrl), book.all().get(0).bannerId);
             find(root, "Изменить Лобби").performClick();
             find(root, "Удалить сервер").performClick();
             ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
@@ -705,6 +728,27 @@ public class ScreenTest {
             assertFalse(chat.open());
             assertEquals("", server.getText().toString());
         }
+    }
+
+    // Test image with light and dark areas to check header contrast. Never packaged in the app.
+    private static Bitmap sampleBanner() {
+        var image = Bitmap.createBitmap(1000, 240, Bitmap.Config.ARGB_8888);
+        var canvas = new Canvas(image);
+        var paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        paint.setShader(new android.graphics.RadialGradient(635, 96, 490,
+                new int[]{0xffb1edff, 0xff356cb7, 0xff242058, 0xff080d23},
+                new float[]{0, .17f, .56f, 1}, android.graphics.Shader.TileMode.CLAMP));
+        canvas.drawPaint(paint);
+        paint.setShader(null);
+        paint.setColor(0x99ffffff);
+        var random = new java.util.Random(42);
+        for (int i = 0; i < 160; i++)
+            canvas.drawCircle(random.nextInt(1000), random.nextInt(240), random.nextFloat() * 1.5f, paint);
+        paint.setShader(new android.graphics.RadialGradient(818, 365, 326,
+                new int[]{0xff050920, 0xff111c46, 0xff2262a6, 0xffbdefff},
+                new float[]{0, .86f, .98f, 1}, android.graphics.Shader.TileMode.CLAMP));
+        canvas.drawCircle(818, 365, 326, paint);
+        return image;
     }
 
     private static int screenTop(View view) {

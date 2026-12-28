@@ -73,10 +73,10 @@ final class Artwork {
         if (profile.uid.isEmpty() || localPhoto(serverScope(profile.uid), banner)) return banner;
         String key = profile.bannerId;
         if (key.isEmpty() || bindExisting(key, banner)) return banner;
-        FILES.execute(() -> {
-            Bitmap image = disk.savedBanner(key);
-            if (image != null) MAIN.post(() -> banner.setImage(image));
-        });
+        // Rebuilding the list during sign-in can reuse this preview. A cache miss or
+        // stale preview must never suppress a real download when the server opens.
+        String preview = "bookmark:" + key;
+        if (waitFor(preview, banner)) FILES.execute(() -> complete(preview, disk.savedBanner(key)));
         return banner;
     }
 

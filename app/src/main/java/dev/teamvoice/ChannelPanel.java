@@ -28,8 +28,8 @@ final class ChannelPanel {
     private final VoiceService service;
     private final ParticipantAudio levels;
     private final Consumer<String> pickPhoto;
-    private final LinearLayout serverCard;
-    private final TextView title, summary, destination, talk, whisperHint;
+    private final ServerCard serverCard;
+    private final TextView destination, talk, whisperHint;
     private final ImageView mic, sound, cancel;
     private final FrameLayout profile;
     private int micState;
@@ -67,37 +67,18 @@ final class ChannelPanel {
 
         LinearLayout header = ui.line(true);
         ui.pad(header, 12, 12);
-        serverCard = ui.line(false);
-        ui.pad(serverCard, 12, 9);
-        ImageView brand = new ImageView(ui.activity);
-        brand.setImageResource(R.drawable.layers);
-        serverCard.addView(brand, ui.dp(44), ui.dp(44));
-        ui.gap(serverCard, 12);
-        LinearLayout meta = ui.line(true);
-        title = ui.oneLine("", 19, TEXT, true);
-        summary = ui.oneLine("", 13, TEXT, false);
-        ui.shadow(title);
-        ui.shadow(summary);
-        ui.add(meta, title, 0);
-        ui.gap(meta, 3);
-        ui.add(meta, summary, 0);
-        ui.fill(serverCard, meta);
-        ImageView signal = ui.action(R.drawable.signal, "Статус подключения", 0xff46e5a1,
-                v -> service.network.show(ui));
-        signal.setBackground(ui.touch(0x80111d33, 12));
-        serverCard.addView(signal, ui.dp(40), ui.dp(44));
-        ui.gap(serverCard, 4);
-        serverCard.setOnClickListener(v -> service.network.show(ui));
-        ImageView edit = ui.action(R.drawable.photo, "Фон сервера", TEXT, v -> editServer());
-        edit.setBackground(ui.touch(0x80111d33, 12));
-        serverCard.addView(edit, ui.dp(44), ui.dp(44));
-        serverCard.setOnLongClickListener(v -> { editServer(); return true; });
+        serverCard = new ServerCard(ui, null);
+        serverCard.action(R.drawable.signal, "Статус подключения", 0xff46e5a1, v -> service.network.show(ui));
+        ui.gap(serverCard.body, 4);
+        serverCard.body.setOnClickListener(v -> service.network.show(ui));
+        serverCard.action(R.drawable.photo, "Фон сервера", TEXT, v -> editServer());
+        serverCard.body.setOnLongClickListener(v -> { editServer(); return true; });
         chat = new ChatPanel(ui, service.chats, service::chat, this::toggleChat);
         chat.onHistory(current -> HistoryDialog.show(ui, service, current));
         ui.add(header, chat.tabs, 45);
         tabGap = new View(ui.activity);
         ui.add(header, tabGap, 10);
-        ui.add(header, serverCard, 78);
+        ui.add(header, serverCard.body, 0);
         ui.add(body, header, 0);
         list = new ListView(ui.activity);
         list.setDivider(null);
@@ -245,7 +226,7 @@ final class ChannelPanel {
             clearVisibleAlert();
             service.history(chat.current());
         }
-        serverCard.setVisibility(open ? View.GONE : View.VISIBLE);
+        serverCard.body.setVisibility(open ? View.GONE : View.VISIBLE);
         tabGap.setVisibility(open ? View.GONE : View.VISIBLE);
         list.setVisibility(open ? View.GONE : View.VISIBLE);
         updateDock();
@@ -286,8 +267,7 @@ final class ChannelPanel {
     void refresh() {
         Rooms rooms = service.rooms;
         chat.bind(rooms);
-        serverCard.setBackground(ui.artwork.forRoom(Artwork.serverScope(rooms.uid), rooms.banner, false, 13));
-        title.setText(rooms.server);
+        serverCard.connected(rooms);
         updateSummary();
         boolean moved = rooms.room != currentRoom;
         expanded.retainAll(rooms.channels.keySet());
@@ -321,7 +301,7 @@ final class ChannelPanel {
         revision = service.network.revision;
         String text = ui.activity.getString(R.string.online, service.rooms.peers.size());
         if (!"—".equals(service.network.ping())) text += "  ·  " + service.network.ping();
-        summary.setText(text);
+        serverCard.summary.setText(text);
     }
 
     void meter() {
