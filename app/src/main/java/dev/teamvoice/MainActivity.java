@@ -61,7 +61,6 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         prefs = getSharedPreferences("voice", MODE_PRIVATE);
         root = ui.line(true);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setForegroundGravity(Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
         root.setBackgroundColor(BG);
         setContentView(root);
         // Installing the decor reads navigation contrast from the theme, overwriting earlier calls.
@@ -106,7 +105,18 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         View content = root.getChildAt(0);
         int nav = keyboard ? 0 : bottom;
         boolean connected = panel != null && content == panel.body;
-        if (connected) panel.navigationInset(nav);
+        if (connected) {
+            panel.navigationInset(nav);
+            // Edge-to-edge windows show our top inset behind the clock and system icons.
+            // The connected screen already draws its own bottom shade inside DockLayout.
+            if (top == 0) root.setForeground(null);
+            else if (root.getForeground() == null || root.getForeground().getIntrinsicHeight() != top) {
+                var status = new GradientDrawable();
+                status.setColor(PANEL);
+                status.setSize(-1, top);
+                root.setForeground(status);
+            }
+        }
         if (content instanceof ScrollView scroll) {
             // Bookmarks and the server editor also scroll behind the buttons.
             scroll.setClipToPadding(false);
@@ -178,7 +188,10 @@ public final class MainActivity extends Activity implements VoiceService.Listene
 
     private void screen(View content) {
         if (root.getChildAt(0) == content) return;
+        boolean connected = panel != null && content == panel.body;
+        if (Build.VERSION.SDK_INT < 35) getWindow().setStatusBarColor(connected ? PANEL : BG);
         root.setForeground(null);
+        root.setForegroundGravity((connected ? Gravity.TOP : Gravity.BOTTOM) | Gravity.FILL_HORIZONTAL);
         root.removeAllViews();
         int width = getResources().getConfiguration().screenWidthDp > 600 ? ui.dp(560) : -1;
         root.addView(content, width, -1);

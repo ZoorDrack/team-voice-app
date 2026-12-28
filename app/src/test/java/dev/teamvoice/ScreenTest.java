@@ -179,6 +179,62 @@ public class ScreenTest {
         }
     }
 
+    @Test @Config(sdk = {29, 35})
+    public void statusAreaFollowsServerHeaderOnlyWhileConnected() throws Exception {
+        var app = org.robolectric.RuntimeEnvironment.getApplication();
+        VoiceService service = new VoiceService();
+        org.robolectric.Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
+                new android.content.ComponentName(app, VoiceService.class), service.onBind(null));
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            var activity = controller.get();
+            await(() -> org.robolectric.util.ReflectionHelpers.getField(activity, "service") == service);
+            android.view.ViewGroup content = activity.findViewById(android.R.id.content);
+            var root = (android.view.ViewGroup) content.getChildAt(0);
+            int sdk = android.os.Build.VERSION.SDK_INT;
+            int top = 64;
+            var bars = android.graphics.Insets.of(0, top, 0, 96);
+            var builder = new android.view.WindowInsets.Builder();
+            if (sdk >= 30) {
+                builder.setInsets(android.view.WindowInsets.Type.statusBars(), android.graphics.Insets.of(0, top, 0, 0))
+                        .setInsets(android.view.WindowInsets.Type.navigationBars(), android.graphics.Insets.of(0, 0, 0, 96));
+            } else builder.setStableInsets(bars).setSystemWindowInsets(bars);
+            var insets = builder.build();
+            root.dispatchApplyWindowInsets(insets);
+            assertEquals(Ui.BG, render(root, "homeStatus" + sdk, 780, 1580).getPixel(8, 10));
+            org.robolectric.util.ReflectionHelpers.setField(service, "handle", 7L);
+            service.status = "Подключение…";
+            activity.refresh();
+            root.dispatchApplyWindowInsets(insets);
+            assertEquals(Ui.BG, render(root, "progressStatus" + sdk, 780, 1580).getPixel(8, 10));
+            service.sound = new SoundSettings(activity.getSharedPreferences("voice", 0));
+            service.rooms = new Rooms(new JSONObject("""
+                    {"name":"Орбита","uid":"test","me":1,"room":1,"canTalk":true,
+                     "channels":[{"id":1,"parent":0,"order":0,"name":"Лобби","locked":false,"codec":"OpusVoice"},
+                       {"id":2,"parent":0,"order":1,"name":"Star Citizen","locked":false,"codec":"OpusVoice"},
+                       {"id":3,"parent":0,"order":2,"name":"Флудилка","locked":false,"codec":"OpusVoice"}],
+                     "clients":[{"id":1,"name":"Саша","channel":1,"db":20,"away":false,"deaf":false,"muted":false}]}
+                    """));
+            activity.refresh();
+            root.dispatchApplyWindowInsets(insets);
+            Bitmap connected = render(root, "serverStatus" + sdk, 780, 1580);
+            assertEquals(top, root.getChildAt(0).getTop());
+            assertEquals(Ui.PANEL, connected.getPixel(8, top + 4));
+            for (int x : new int[]{0, 390, 779}) {
+                assertEquals(Ui.PANEL, connected.getPixel(x, 0));
+                assertEquals(Ui.PANEL, connected.getPixel(x, top - 1));
+            }
+            if (sdk < 35) assertEquals(Ui.PANEL, activity.getWindow().getStatusBarColor());
+            service.rooms = null;
+            org.robolectric.util.ReflectionHelpers.setField(service, "handle", 0L);
+            activity.refresh();
+            root.dispatchApplyWindowInsets(insets);
+            Bitmap back = render(root, "backStatus" + sdk, 780, 1580);
+            assertEquals(Ui.BG, back.getPixel(8, top - 1));
+            assertNotEquals(Ui.BG, back.getPixel(8, 1579));
+            if (sdk < 35) assertEquals(Ui.BG, activity.getWindow().getStatusBarColor());
+        }
+    }
+
     @Test public void loginAndSoundSettings() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
         VoiceService session = new VoiceService();
