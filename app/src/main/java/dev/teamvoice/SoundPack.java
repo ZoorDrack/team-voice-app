@@ -1,8 +1,10 @@
 package dev.teamvoice;
 
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.AssetManager;
+import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.provider.OpenableColumns;
@@ -19,6 +21,7 @@ import java.util.UUID;
 /** Settings and private copies of short, user-selected audio clips. No storage permissions needed. */
 final class SoundPack {
     static final String VOLUME = "events.volume", MALE = "events.male";
+    static final String IN_SILENT_MODE = "events.inSilentMode";
     private static final String DEFAULT = "notifications/default/", OTHER = "notifications/default_male/";
     private static final String CUSTOM = "custom";
     private final Context context;
@@ -43,6 +46,24 @@ final class SoundPack {
     boolean hasVoices() { return !male.isEmpty() && !standard.isEmpty(); }
     int volume() { return prefs.getInt(VOLUME, 65); }
     boolean master() { return prefs.getBoolean(SessionEvents.SOUND, true); }
+    boolean inSilentMode() { return prefs.getBoolean(IN_SILENT_MODE, true); }
+
+    // TeamVoice plays local feedback on the communication stream. A silent ringtone
+    // doesn't mute that stream. Only a known active DND filter is a system veto.
+    String muteReason() {
+        if (!master()) return "Автоматические звуки выключены.";
+        if (volume() == 0) return "Громкость событий установлена на ноль.";
+        int filter = context.getSystemService(NotificationManager.class).getCurrentInterruptionFilter();
+        if (filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY ||
+                filter == NotificationManager.INTERRUPTION_FILTER_ALARMS ||
+                filter == NotificationManager.INTERRUPTION_FILTER_NONE)
+            return "Звуки событий приостановлены. В Android включён режим «Не беспокоить».";
+        if (!inSilentMode() && context.getSystemService(AudioManager.class).getRingerMode()
+                != AudioManager.RINGER_MODE_NORMAL)
+            return "Звуки событий приостановлены, пока звонок телефона выключен.";
+        return null;
+    }
+
     boolean enabled(SoundEvent event) {
         return prefs.getBoolean("cue.on." + event.name(),
                 event != SoundEvent.SERVER_IN && event != SoundEvent.SERVER_OUT);

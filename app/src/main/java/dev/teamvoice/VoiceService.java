@@ -236,7 +236,7 @@ public final class VoiceService extends Service {
     };
 
     private void cue(SoundEvent event) {
-        if (sounds != null && (!deaf || event == SoundEvent.DEAF)) sounds.play(event);
+        if (sounds != null && (!deaf || event.confirmsLocalStatus())) sounds.play(event);
     }
 
     private void event(JSONObject event) throws JSONException {

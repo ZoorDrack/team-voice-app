@@ -47,6 +47,13 @@ enum SoundEvent {
         this.file = file + ".wav";
     }
 
+    boolean confirmsLocalStatus() {
+        return switch (this) {
+            case MIC_OFF, MIC_ON, DEAF, HEARING, AWAY, BACK -> true;
+            default -> false;
+        };
+    }
+
     private static boolean same(Rooms.Peer a, Rooms.Peer b) {
         return a != null && b != null && a.db == b.db && a.uid.equals(b.uid);
     }

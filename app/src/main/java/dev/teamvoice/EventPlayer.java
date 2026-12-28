@@ -1,6 +1,5 @@
 package dev.teamvoice;
 
-import android.app.NotificationManager;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
@@ -32,10 +31,7 @@ final class EventPlayer {
     }
 
     private boolean allowed(SoundEvent event) {
-        return pack.master() && pack.enabled(event) && pack.volume() > 0
-                && context.getSystemService(AudioManager.class).getRingerMode() == AudioManager.RINGER_MODE_NORMAL
-                && context.getSystemService(NotificationManager.class).getCurrentInterruptionFilter()
-                    == NotificationManager.INTERRUPTION_FILTER_ALL;
+        return pack.enabled(event) && pack.muteReason() == null;
     }
 
     void play(SoundEvent event) {
@@ -95,6 +91,7 @@ final class EventPlayer {
 
     private void failed(SoundEvent sample) {
         release();
+        if (!preview && !allowed(current)) { finish(); return; }
         if (preview) Toast.makeText(context, "Не удалось воспроизвести файл", Toast.LENGTH_SHORT).show();
         fallback(sample);
     }

@@ -93,7 +93,7 @@ public class SoundEventTest {
         assertSame(ROOM_IN, pack.mapped(ROOM_IN));
     }
 
-    @Test public void previewObeysVolumeAndLiveEventsRespectMuteAndSilentMode() throws Exception {
+    @Test public void previewObeysVolumeAndLiveEventsRespectMuteAndOptionalRingerSync() throws Exception {
         var app = RuntimeEnvironment.getApplication();
         SoundPack pack = new SoundPack(app);
         pack.prefs.edit().putInt(SoundPack.VOLUME, 37).apply();
@@ -121,6 +121,7 @@ public class SoundEventTest {
         player.stop();
         assertEquals(ShadowMediaPlayer.State.END, shadowOf(created.get(0)).getState());
         pack.enable(CONNECTED, true);
+        pack.prefs.edit().putBoolean(SoundPack.IN_SILENT_MODE, false).apply();
         audio.setRingerMode(AudioManager.RINGER_MODE_SILENT);
         player.play(CONNECTED);
         assertEquals(1, created.size());
