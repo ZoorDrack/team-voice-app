@@ -22,6 +22,7 @@ final class EventDialog {
     private final SoundPack pack;
     private final EventPlayer player;
     private final Consumer<SoundEvent> picker;
+    private final TextView warning;
     private final EnumMap<SoundEvent, TextView> sources = new EnumMap<>(SoundEvent.class);
     private final AlertDialog dialog;
 
@@ -35,12 +36,23 @@ final class EventDialog {
         var options = ui.line(true);
         options.setBackground(ui.box(PANEL, 17, 0));
         ui.pad(options, 14, 7);
+        warning = ui.text("", 13, AMBER, false);
+        ui.pad(warning, 0, 5);
         var master = toggle("Включить звуки", pack.master());
         master.setOnCheckedChangeListener((v, on) -> {
             pack.prefs.edit().putBoolean(SessionEvents.SOUND, on).apply();
             if (!on) player.stop();
+            updateWarning();
         });
         ui.add(options, master, 0);
+        var silent = toggle("Звуки в беззвучном режиме и при вибрации", pack.inSilentMode());
+        silent.setOnCheckedChangeListener((v, on) -> {
+            pack.prefs.edit().putBoolean(SoundPack.IN_SILENT_MODE, on).apply();
+            updateWarning();
+        });
+        ui.add(options, silent, 0);
+        ui.add(options, warning, 0);
+        updateWarning();
         volume(options);
         if (pack.hasVoices()) voices(options);
         ui.gap(options, 6);
@@ -72,6 +84,9 @@ final class EventDialog {
         var scroll = new ScrollView(ui.activity);
         scroll.addView(page);
         dialog = ui.alert().setTitle("Звуки событий").setView(scroll).setPositiveButton("Готово", null).show();
+        page.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+            if (focused) updateWarning();
+        });
         dialog.setOnDismissListener(d -> {
             player.stop();
             dismissed.run();
@@ -79,6 +94,12 @@ final class EventDialog {
     }
 
     void dismiss() { dialog.dismiss(); }
+
+    private void updateWarning() {
+        String reason = pack.muteReason();
+        warning.setText(reason);
+        warning.setVisibility(reason == null ? View.GONE : View.VISIBLE);
+    }
 
     private Switch toggle(String text, boolean checked) {
         Switch sw = new Switch(ui.activity);
@@ -108,6 +129,7 @@ final class EventDialog {
             @Override public void onProgressChanged(SeekBar bar, int n, boolean user) {
                 update.run();
                 pack.prefs.edit().putInt(SoundPack.VOLUME, n).apply();
+                updateWarning();
             }
         });
         ui.add(options, volume, 42);

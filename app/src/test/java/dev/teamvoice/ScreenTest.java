@@ -88,11 +88,24 @@ public class ScreenTest {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             var activity = controller.get();
             var pack = new SoundPack(activity);
+            activity.getSystemService(android.media.AudioManager.class)
+                    .setRingerMode(android.media.AudioManager.RINGER_MODE_VIBRATE);
             var pick = new java.util.concurrent.atomic.AtomicReference<SoundEvent>();
             new EventDialog(new Ui(activity), pick::set, () -> {});
             var dialog = ShadowAlertDialog.getLatestAlertDialog();
             renderDialog(dialog, "soundCues");
             View page = dialog.getWindow().getDecorView();
+            var silent = (android.widget.Switch) find(page, "Звуки в беззвучном режиме и при вибрации");
+            assertTrue(silent.isChecked());
+            assertNull(pack.muteReason());
+            silent.performClick();
+            assertFalse(new SoundPack(activity).inSilentMode());
+            assertNotNull(pack.muteReason());
+            var warning = find(page, pack.muteReason());
+            assertEquals(View.VISIBLE, warning.getVisibility());
+            renderDialog(dialog, "soundSilent");
+            silent.performClick();
+            assertEquals(View.GONE, warning.getVisibility());
             var event = SoundEvent.MOVED_IN;
             var toggle = (android.widget.Switch) find(page, event.label);
             assertTrue(toggle.isChecked());
