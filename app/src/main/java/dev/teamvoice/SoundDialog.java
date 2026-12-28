@@ -1,5 +1,6 @@
 package dev.teamvoice;
 
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.AutomaticGainControl;
@@ -17,12 +18,17 @@ import static dev.teamvoice.Ui.*;
 final class SoundDialog {
     private final Ui ui;
     private final LinearLayout body;
+    private LinearLayout identityCard;
+    private TextView identityValue;
+    final AlertDialog dialog;
 
-    SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply, Runnable eventSounds) {
+    SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply, Runnable eventSounds,
+                Runnable identity) {
         this.ui = ui;
         body = ui.line(true);
         ui.pad(body, 22, 12);
         SoundSettings s = new SoundSettings(prefs);
+        if (identity != null) addIdentity(identity);
         var sounds = ui.button("Звуки событий", ACTIVE, ACCENT, v -> eventSounds.run());
         sounds.setCompoundDrawables(ui.icon(R.drawable.wave, ACCENT, 21), null,
                 ui.icon(R.drawable.next, ACCENT, 18), null);
@@ -77,7 +83,7 @@ final class SoundDialog {
                         android.widget.Toast.LENGTH_LONG).show();
             }
         }), 0);
-        ui.dialog("Настройки звука", body, () -> {
+        dialog = ui.dialog(identity == null ? "Настройки звука" : "Настройки", body, () -> {
             prefs.edit().putInt("mode", group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId())))
                     .putInt("threshold", threshold.getProgress()).putInt("gain", gain.getProgress())
                     .putInt("volume", volume.getProgress()).putBoolean("noise", noise.isChecked())
@@ -87,6 +93,33 @@ final class SoundDialog {
                     .apply();
             apply.run();
         }, "Применить");
+    }
+
+    private void addIdentity(Runnable open) {
+        identityCard = ui.line(true);
+        identityCard.setBackground(ui.touch(PANEL, 15));
+        ui.pad(identityCard, 14, 12);
+        var title = ui.text("Идентификатор TeamSpeak", 15, TEXT, true);
+        title.setCompoundDrawables(ui.icon(R.drawable.fingerprint, ACCENT, 21), null,
+                ui.icon(R.drawable.next, SUB, 18), null);
+        title.setCompoundDrawablePadding(ui.dp(9));
+        ui.add(identityCard, title, 0);
+        ui.gap(identityCard, 6);
+        identityValue = ui.text("", 12, SUB, false);
+        ui.add(identityCard, identityValue, 0);
+        identityCard.setFocusable(true);
+        identityCard.setOnClickListener(v -> open.run());
+        ui.add(body, identityCard, 0);
+        ui.gap(body, 10);
+    }
+
+    void updateIdentity(VoiceService service, boolean loading) {
+        if (identityCard == null) return;
+        identityCard.setVisibility(service != null && service.active() ? View.GONE : View.VISIBLE);
+        boolean ready = service != null && !service.identityBusy && !loading;
+        identityCard.setEnabled(ready);
+        identityCard.setAlpha(ready ? 1f : .6f);
+        identityValue.setText(service == null ? "Подготовка…" : service.identityLabel);
     }
 
     private SeekBar slider(String title, int min, int max, int value, String unit) {

@@ -27,6 +27,7 @@ import static dev.teamvoice.Ui.*;
 
 public final class MainActivity extends Activity implements VoiceService.Listener {
     private static final int AUDIO = 1, IMPORT = 2, PHOTO = 3, SOUND = 100;
+    private SoundDialog settingsDialog;
     private EventDialog eventDialog;
     private String photoScope;
     private Ui ui;
@@ -170,6 +171,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
 
     @Override protected void onDestroy() {
         if (eventDialog != null) eventDialog.dismiss();
+        if (settingsDialog != null) settingsDialog.dialog.dismiss();
         unbindService(binding);
         super.onDestroy();
     }
@@ -184,12 +186,13 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     @Override public void refresh() {
+        if (settingsDialog != null) settingsDialog.updateIdentity(service, loading);
         if (service != null && service.active()) {
             launch = false;
             editor = null;
             if (service.rooms != null) {
                 if (panel == null) {
-                    panel = new ChannelPanel(ui, service, this::sound, this::pickPhoto);
+                    panel = new ChannelPanel(ui, service, () -> settings(null), this::pickPhoto);
                     screen(panel.body);
                     setVolumeControlStream(AudioManager.STREAM_VOICE_CALL);
                 }
@@ -236,7 +239,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         scroll.addView(page);
         LinearLayout bar = ui.line(false);
         ui.brand(bar);
-        bar.addView(ui.action(R.drawable.tune, "Настройки звука", TEXT, v -> sound()), ui.dp(44), ui.dp(44));
+        bar.addView(ui.action(R.drawable.tune, "Настройки", TEXT, v -> settings(this::showIdentity)), ui.dp(44), ui.dp(44));
         ui.add(page, bar, 0);
         ui.gap(page, 24);
         LinearLayout heading = ui.line(false);
@@ -283,17 +286,6 @@ public final class MainActivity extends Activity implements VoiceService.Listene
             ui.pad(status, 2, 8);
             ui.add(page, status, 0);
         }
-        ui.gap(page, 20);
-        ui.add(page, ui.label("ИДЕНТИФИКАТОР TEAMSPEAK"), 28);
-        TextView id = ui.oneLine(service == null ? "Подготовка…" : service.identityLabel, 13, SUB, false);
-        id.setCompoundDrawables(ui.icon(R.drawable.fingerprint, ACCENT, 22), null,
-                ui.icon(R.drawable.next, SUB, 18), null);
-        id.setCompoundDrawablePadding(ui.dp(10));
-        id.setBackground(ui.touch(PANEL, 14));
-        id.setOnClickListener(v -> showIdentity());
-        id.setEnabled(service != null && !service.identityBusy && !loading);
-        ui.pad(id, 14, 15);
-        ui.add(page, id, 0);
         return scroll;
     }
 
@@ -409,10 +401,16 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         }
     }
 
-    private void sound() {
-        new SoundDialog(ui, prefs, service == null ? null : service.audio,
+    private void settings(Runnable identity) {
+        var options = new SoundDialog(ui, prefs, service == null ? null : service.audio,
                 () -> { if (service != null) service.applySettings(); },
-                () -> eventDialog = new EventDialog(ui, this::pickSound, () -> eventDialog = null));
+                () -> eventDialog = new EventDialog(ui, this::pickSound, () -> eventDialog = null),
+                identity);
+        settingsDialog = options;
+        options.updateIdentity(service, loading);
+        options.dialog.setOnDismissListener(d -> {
+            if (settingsDialog == options) settingsDialog = null;
+        });
     }
 
     private void pickSound(SoundEvent event) {
@@ -443,6 +441,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void showIdentity() {
+        if (service == null || service.active() || service.identityBusy || loading) return;
         ui.alert().setTitle("Идентификатор TeamSpeak")
                 .setMessage(service.identityLabel + "\n\nЭтот идентификатор используется для всех серверов. Можно импортировать свой файл .ini из TeamSpeak. " +
                         "Текущий локальный идентификатор будет заменён. Храните исходный файл в тайне.")
