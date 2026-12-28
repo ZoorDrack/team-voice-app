@@ -124,6 +124,53 @@ public class StorageTest {
         assertTrue(android.graphics.Color.green(canvasImage.getPixel(510,100)) > 110);
     }
 
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void bookmarkUsesCachedHeaderAndFollowsLocalOverrideAndServerReset() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        var prefs = app.getSharedPreferences("voice", 0);
+        var book = new ServerBook(prefs);
+        var p = new ServerBook.Profile();
+        p.address = "team.example.org";
+        book.save(null, p);
+        String url = "https://example.org/cover.jpg?key=private";
+        var data = new org.json.JSONObject("""
+                {"uid":"test","name":"Server","me":1,"room":2,"canTalk":true,"clients":[],"channels":[]}
+                """);
+        book.remember(p, new Rooms(data.put("banner", url)));
+        var saved = new ServerBook(prefs).find(p.key());
+        assertEquals(ImageCache.id(url), saved.bannerId);
+        assertFalse(prefs.getString("servers", "").contains("private"));
+        Bitmap img = Bitmap.createBitmap(900, 200, Bitmap.Config.ARGB_8888);
+        img.eraseColor(0xff339966);
+        new ImageCache(app).write(url, img);
+        var art = new Artwork(app);
+        var offline = art.forBookmark(saved, 13);
+        await(() -> android.graphics.Color.green(center(offline)) > 110);
+
+        var input = new File(app.getCacheDir(), "override.png");
+        img.eraseColor(0xffcc0055);
+        try (var out = new FileOutputStream(input)) {
+            assertTrue(img.compress(Bitmap.CompressFormat.PNG, 100, out));
+        }
+        String scope = Artwork.serverScope(saved.uid);
+        art.importPhoto(scope, Uri.fromFile(input), ok -> assertTrue(ok));
+        await(() -> app.getSharedPreferences("artwork", 0).contains(scope));
+        assertTrue(android.graphics.Color.red(center(art.forBookmark(saved, 13))) > 150);
+        art.reset(scope);
+        var reverted = art.forBookmark(saved, 13);
+        await(() -> android.graphics.Color.green(center(reverted)) > 110);
+        book.remember(p, new Rooms(data.put("banner", "")));
+        assertTrue(book.find(p.key()).bannerId.isEmpty());
+        assertEquals(0xff1e283e, center(art.forBookmark(book.find(p.key()), 13)));
+    }
+
+    private int center(Artwork.Banner banner) {
+        Bitmap result = Bitmap.createBitmap(100, 20, Bitmap.Config.ARGB_8888);
+        banner.setBounds(0, 0, 100, 20);
+        banner.draw(new android.graphics.Canvas(result));
+        return result.getPixel(57, 10);
+    }
+
     private void await(BooleanSupplier condition) throws Exception {
         long end = System.nanoTime() + 5_000_000_000L;
         while (!condition.getAsBoolean() && System.nanoTime() < end) {

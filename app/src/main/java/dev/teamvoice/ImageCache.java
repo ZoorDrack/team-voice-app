@@ -23,15 +23,26 @@ final class ImageCache {
 
     ImageCache(Context context) { folder = new File(context.getCacheDir(), "media"); }
 
-    File file(String key) {
+    static String id(String key) {
         try {
             byte[] hash = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
-            return new File(folder, java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(hash));
+            return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
         } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
+    File file(String key) { return new File(folder, id(key)); }
+
+    Bitmap savedBanner(String id) {
+        if (!id.matches("[a-zA-Z0-9_-]{43}")) return null;
+        return read(new File(folder, id), false);
+    }
+
     Bitmap read(String key, boolean avatar) {
-        try (FileInputStream in = new FileInputStream(file(key))) {
+        return read(file(key), avatar);
+    }
+
+    private Bitmap read(File file, boolean avatar) {
+        try (FileInputStream in = new FileInputStream(file)) {
             return Artwork.decode(in, 5 * 1024 * 1024, avatar);
         } catch (IOException | RuntimeException e) { return null; }
     }

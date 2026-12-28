@@ -64,24 +64,46 @@ final class Artwork {
         scale = context.getResources().getDisplayMetrics().density;
     }
 
+    static String serverScope(String uid) { return "header:" + uid; }
+
+    // Listing bookmarks must not contact every server's image host. Reuse a connected
+    // header (including a pending fetch), or read its last successful download offline.
+    Banner forBookmark(ServerBook.Profile profile, int radius) {
+        Banner banner = new Banner(radius * scale, false);
+        if (profile.uid.isEmpty() || localPhoto(serverScope(profile.uid), banner)) return banner;
+        String key = profile.bannerId;
+        if (key.isEmpty() || bindExisting(key, banner)) return banner;
+        FILES.execute(() -> {
+            Bitmap image = disk.savedBanner(key);
+            if (image != null) MAIN.post(() -> banner.setImage(image));
+        });
+        return banner;
+    }
+
+    private boolean localPhoto(String scope, Banner banner) {
+        String choice = prefs.getString(scope, "");
+        if (!choice.startsWith("photo-")) return false;
+        if (waitFor(choice, banner)) {
+            FILES.execute(() -> {
+                Bitmap photo = null;
+                try (InputStream in = context.openFileInput(choice)) {
+                    photo = decode(in, MAX_LOCAL_BYTES);
+                } catch (IOException | RuntimeException ignored) {}
+                complete(choice, photo);
+            });
+        }
+        return true;
+    }
+
     Banner forRoom(String scope, String url, boolean selected, int radius) {
         Banner banner = new Banner(radius * scale, selected);
-        String choice = prefs.getString(scope, "");
-        if (choice.startsWith("photo-")) {
-            if (waitFor(choice, banner)) {
-                FILES.execute(() -> {
-                    Bitmap photo = null;
-                    try (InputStream in = context.openFileInput(choice)) {
-                        photo = decode(in, MAX_LOCAL_BYTES);
-                    } catch (IOException | RuntimeException ignored) {}
-                    complete(choice, photo);
-                });
-            }
-        } else if (isHttps(url) && waitFor(url, banner)) {
+        if (localPhoto(scope, banner) || !isHttps(url)) return banner;
+        String key = ImageCache.id(url);
+        if (waitFor(key, banner)) {
             FILES.execute(() -> {
                 Bitmap cached = disk.read(url, false);
                 if (cached != null) {
-                    complete(url, cached);
+                    complete(key, cached);
                     if (System.currentTimeMillis() - disk.file(url).lastModified() < ImageCache.REFRESH) return;
                 }
                 FETCH.execute(() -> {
@@ -92,29 +114,34 @@ final class Artwork {
                         Bitmap fresh = image;
                         FILES.execute(() -> disk.write(url, fresh));
                     }
-                    if (image != null || cached == null) complete(url, image);
+                    if (image != null || cached == null) complete(key, image);
                 });
             });
         }
         return banner;
     }
 
-    private static boolean waitFor(String key, Target target) {
+    private static boolean bindExisting(String key, Target target) {
         Bitmap loaded = CACHE.get(key);
         WeakReference<Bitmap> visible = LIVE.get(key);
         if (loaded == null && visible != null) loaded = visible.get();
         if (loaded != null) {
             target.setImage(loaded);
-            return false;
+            return true;
         }
-        Long last = FAILED.get(key);
-        if (last != null && android.os.SystemClock.elapsedRealtime() - last < 60000) return false;
         List<WeakReference<Target>> pending = WAITING.get(key);
         if (pending != null) {
             pending.removeIf(ref -> ref.get() == null);
             pending.add(new WeakReference<>(target));
-            return false;
+            return true;
         }
+        return false;
+    }
+
+    private static boolean waitFor(String key, Target target) {
+        if (bindExisting(key, target)) return false;
+        Long last = FAILED.get(key);
+        if (last != null && android.os.SystemClock.elapsedRealtime() - last < 60000) return false;
         if (WAITING.size() >= 96) return false;
         List<WeakReference<Target>> listeners = new ArrayList<>();
         listeners.add(new WeakReference<>(target));

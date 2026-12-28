@@ -12,7 +12,7 @@ import java.util.List;
 /** One bookmark per canonical endpoint. Secrets always live in PasswordStore. */
 final class ServerBook {
     static final class Profile {
-        String title = "", address = "", nick = "", channel = "", server = "", uid = "";
+        String title = "", address = "", nick = "", channel = "", server = "", uid = "", bannerId = "";
         boolean auto, muted, prompt, promptRoom;
 
         String key() { return Endpoint.parse(address).scope(); }
@@ -30,6 +30,7 @@ final class ServerBook {
             channel = data.optString("channel");
             server = data.optString("server");
             uid = data.optString("uid");
+            bannerId = data.optString("bannerId");
             auto = data.optBoolean("auto");
             muted = data.optBoolean("muted");
             prompt = data.optBoolean("prompt");
@@ -39,7 +40,7 @@ final class ServerBook {
         JSONObject json() {
             try {
                 return new JSONObject().put("title",title).put("address",address).put("nick",nick)
-                        .put("channel",channel).put("server",server).put("uid",uid).put("auto",auto)
+                        .put("channel",channel).put("server",server).put("uid",uid).put("bannerId",bannerId).put("auto",auto)
                         .put("muted",muted).put("prompt",prompt).put("promptRoom",promptRoom);
             } catch (JSONException impossible) { throw new AssertionError(impossible); }
         }
@@ -100,9 +101,12 @@ final class ServerBook {
     void remember(Profile profile, Rooms rooms) {
         Profile p = find(profile.key());
         if (p == null) return;
-        if (!rooms.uid.equals(p.uid) || !rooms.server.equals(p.server)) {
+        // Keep the cache reference only. A banner URL can contain a private access token.
+        String bannerId = Artwork.isHttps(rooms.banner) ? ImageCache.id(rooms.banner) : "";
+        if (!rooms.uid.equals(p.uid) || !rooms.server.equals(p.server) || !bannerId.equals(p.bannerId)) {
             p.uid = rooms.uid;
             p.server = rooms.server;
+            p.bannerId = bannerId;
             save(p, p);
         }
         JSONArray paths = new JSONArray();

@@ -286,7 +286,7 @@ final class ChannelPanel {
     void refresh() {
         Rooms rooms = service.rooms;
         chat.bind(rooms);
-        serverCard.setBackground(ui.artwork.forRoom("header:" + rooms.uid, rooms.banner, false, 13));
+        serverCard.setBackground(ui.artwork.forRoom(Artwork.serverScope(rooms.uid), rooms.banner, false, 13));
         title.setText(rooms.server);
         updateSummary();
         boolean moved = rooms.room != currentRoom;
@@ -378,7 +378,7 @@ final class ChannelPanel {
     }
 
     private void editServer() {
-        if (service.rooms != null) editBanner("header:" + service.rooms.uid, service.rooms.server);
+        if (service.rooms != null) editBanner(Artwork.serverScope(service.rooms.uid), service.rooms.server);
     }
 
     private void editBanner(String scope, String name) {

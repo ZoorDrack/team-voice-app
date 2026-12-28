@@ -242,6 +242,7 @@ final class ServerEditor {
         if (original != null && original.key().equals(p.key())) {
             p.server = original.server;
             p.uid = original.uid;
+            p.bannerId = original.bannerId;
         } else if (book.find(p.key()) != null) {
             address.setError("Этот сервер уже есть в списке");
             address.requestFocus();
