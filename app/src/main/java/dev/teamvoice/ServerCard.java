@@ -73,7 +73,8 @@ final class ServerCard {
         body.setForeground(new RippleDrawable(ColorStateList.valueOf(0x29ffffff), null,
                 ui.box(TEXT, CORNER, 0)));
         title.setText(p.label());
-        summary.setText(p.nick + (p.channel.isEmpty() ? "" : "  ·  " + p.channel));
+        summary.setText(p.channel.isEmpty() ? p.nick
+                : ui.activity.getString(R.string.bookmark_channel, p.nick, p.channel));
         if (p.muted) {
             summary.setCompoundDrawables(ui.icon(R.drawable.muted, RED, 15), null, null, null);
             summary.setCompoundDrawablePadding(ui.dp(5));
