@@ -168,7 +168,13 @@ public class StoreMediaTest {
             modal(root, controls, "03-voice");
             BlockDialog.edit(ui, service, BlockList.Entry.from(service.rooms, service.rooms.peers.get(2)), () -> {});
             var privacy = ShadowAlertDialog.getLatestAlertDialog();
-            find(privacy.getWindow().getDecorView(), "Голос в комнате").performClick();
+            var loop = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper());
+            loop.idle();
+            var voice = (android.widget.Switch) find(privacy.getWindow().getDecorView(), "Голос в комнате");
+            voice.performClick();
+            loop.idleFor(java.time.Duration.ofMillis(350));
+            voice.jumpDrawablesToCurrentState();
+            assertFalse(voice.isChecked());
             modal(root, privacy, "07-block");
             find(root, "Статус подключения").performClick();
             modal(root, ShadowAlertDialog.getLatestAlertDialog(), "04-connection");
