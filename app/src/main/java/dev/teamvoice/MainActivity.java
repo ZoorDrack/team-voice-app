@@ -38,13 +38,14 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     private PasswordStore secrets;
     private ServerEditor editor;
     private Login pendingLogin;
-    private boolean launch, loading;
+    private boolean launch, loading, bound;
     private int generation;
     private ChannelPanel panel;
     private boolean visible;
 
     private final ServiceConnection binding = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (!Legal.accepted(MainActivity.this)) return;
             service = ((VoiceService.Local) binder).service();
             if (visible) service.listen(MainActivity.this);
         }
@@ -65,11 +66,33 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         setContentView(root);
         // Installing the decor reads navigation contrast from the theme, overwriting earlier calls.
         configureSystemBars();
+        launch = state == null && !getIntent().hasExtra(CallAlerts.SESSION);
+        if (!Legal.accepted(this)) {
+            screen(Legal.welcome(ui, this::startClient));
+            return;
+        }
+        startClient();
+    }
+
+    private void startClient() {
+        if (book != null || !Legal.accepted(this)) return;
         book = new ServerBook(prefs);
         secrets = new PasswordStore(this);
-        launch = state == null && !getIntent().hasExtra(CallAlerts.SESSION);
         refresh();
-        bindService(new Intent(this, VoiceService.class), binding, Context.BIND_AUTO_CREATE);
+        bound = bindService(new Intent(this, VoiceService.class), binding, Context.BIND_AUTO_CREATE);
+    }
+
+    private void revokeConsent() {
+        Legal.revoke(this);
+        generation++;
+        launch = false;
+        pendingLogin = null;
+        if (settingsDialog != null) settingsDialog.dialog.dismiss();
+        if (service != null) {
+            service.listen(null);
+            if (service.active()) service.disconnect("");
+        }
+        recreate();
     }
 
     private void configureSystemBars() {
@@ -182,7 +205,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     @Override protected void onDestroy() {
         if (eventDialog != null) eventDialog.dismiss();
         if (settingsDialog != null) settingsDialog.dialog.dismiss();
-        unbindService(binding);
+        if (bound) unbindService(binding);
         super.onDestroy();
     }
 
@@ -199,6 +222,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     @Override public void refresh() {
+        if (book == null || !Legal.accepted(this)) return;
         if (settingsDialog != null) settingsDialog.updateIdentity(service, loading);
         if (service != null && service.active()) {
             launch = false;
@@ -380,6 +404,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
     }
 
     private void connect(Login login) {
+        if (!Legal.accepted(this)) return;
         if (service == null || !service.ready() || service.active()) return;
         if (!login.matches()) {
             notice("Проверьте сохранённые пароли и идентификатор сервера");
@@ -421,7 +446,7 @@ public final class MainActivity extends Activity implements VoiceService.Listene
                 identity, () -> {
                     if (service != null) BlockDialog.show(ui, service);
                     else notice("Служба ещё запускается. Попробуйте снова.");
-                });
+                }, this::revokeConsent);
         settingsDialog = options;
         options.updateIdentity(service, loading);
         options.dialog.setOnDismissListener(d -> {

@@ -23,7 +23,7 @@ final class SoundDialog {
     final AlertDialog dialog;
 
     SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply, Runnable eventSounds,
-                Runnable identity, Runnable blockedUsers) {
+                Runnable identity, Runnable blockedUsers, Runnable revokeConsent) {
         this.ui = ui;
         body = ui.line(true);
         ui.pad(body, 22, 12);
@@ -40,6 +40,12 @@ final class SoundDialog {
                 ui.icon(R.drawable.next, SUB, 18), null);
         ui.pad(blocked, 15, 11);
         ui.add(body, blocked, 0);
+        ui.gap(body, 8);
+        var about = ui.button("О приложении", PANEL, TEXT, v -> Legal.about(ui, revokeConsent));
+        about.setCompoundDrawables(ui.icon(R.drawable.info, SUB, 21), null,
+                ui.icon(R.drawable.next, SUB, 18), null);
+        ui.pad(about, 15, 11);
+        ui.add(body, about, 0);
         ui.gap(body, 10);
         ui.add(body, ui.label("МИКРОФОН"), 32);
         RadioGroup group = new RadioGroup(ui.activity);

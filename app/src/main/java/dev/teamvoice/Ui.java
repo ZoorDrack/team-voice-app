@@ -194,7 +194,8 @@ final class Ui {
             var button = dialog.getButton(id);
             if (button == null || button.getVisibility() != View.VISIBLE) continue;
             boolean primary = id == AlertDialog.BUTTON_POSITIVE;
-            boolean destructive = "Удалить".contentEquals(button.getText());
+            boolean destructive = "Удалить".contentEquals(button.getText())
+                    || "Отозвать".contentEquals(button.getText());
             button.setAllCaps(false);
             button.setTextSize(14);
             button.setSingleLine(false);

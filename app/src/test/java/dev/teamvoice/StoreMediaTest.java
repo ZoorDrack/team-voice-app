@@ -111,7 +111,7 @@ public class StoreMediaTest {
         return url;
     }
 
-    private static void modal(View root, AlertDialog dialog, String file) throws Exception {
+    static void modal(View root, AlertDialog dialog, String file) throws Exception {
         var image = render(root, null, WIDTH, HEIGHT);
         var canvas = new Canvas(image);
         canvas.drawColor(0x88000000);
@@ -179,7 +179,7 @@ public class StoreMediaTest {
             find(root, "Статус подключения").performClick();
             modal(root, ShadowAlertDialog.getLatestAlertDialog(), "04-connection");
             var sound = new SoundDialog(ui, prefs, service.audio, () -> {}, () -> {}, null,
-                    () -> BlockDialog.show(ui, service));
+                    () -> BlockDialog.show(ui, service), () -> {});
             modal(root, sound.dialog, "05-audio");
             long t = 1717261200000L;
             var log = service.chats;
@@ -196,6 +196,7 @@ public class StoreMediaTest {
 
     @Test public void bookmarksAndIcon() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
+        Legal.accept(app);
         var session = new VoiceService();
         ReflectionHelpers.setField(session, "identity", new JSONObject());
         session.identityBusy = false;

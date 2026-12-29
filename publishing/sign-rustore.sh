@@ -20,13 +20,18 @@ if [[ "$info" != "package: name='dev.teamvoice.mobile' "* || "$info" == *applica
     echo 'Expected a non-debuggable dev.teamvoice.mobile APK.' >&2
     exit 1
 fi
-python3 - "$apk" "$root/app/src/main/assets/NOTICE.txt" <<'PY'
+python3 - "$apk" "$root" <<'PY'
 import pathlib, sys, zipfile
+root = pathlib.Path(sys.argv[2])
+allowed = {"assets/NOTICE.txt": root / "app/src/main/assets/NOTICE.txt"}
+for doc in ("privacy.html", "terms.html", "consent.html"):
+    allowed["assets/" + doc] = root / "docs" / doc
 with zipfile.ZipFile(sys.argv[1]) as apk:
-    if [n for n in apk.namelist() if n.startswith("assets/")] != ["assets/NOTICE.txt"]:
+    if sorted(n for n in apk.namelist() if n.startswith("assets/")) != sorted(allowed):
         sys.exit("Unexpected assets in RuStore build")
-    if apk.read("assets/NOTICE.txt") != pathlib.Path(sys.argv[2]).read_bytes():
-        sys.exit("Unexpected license notices")
+    for name, source in allowed.items():
+        if apk.read(name) != source.read_bytes():
+            sys.exit("Unexpected content in " + name)
     if any(n.lower().endswith((".wav", ".ogg", ".mp3", ".p12", ".jks", ".keystore", ".identity"))
            for n in apk.namelist()):
         sys.exit("Private data or recordings in RuStore build")

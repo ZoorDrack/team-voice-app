@@ -153,6 +153,7 @@ public class ScreenTest {
     @Test @Config(sdk = 29)
     public void transparentNavigationOnAndroidTenKeepsKeyboardSpace() {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
+        Legal.accept(app);
         var session = new VoiceService();
         org.robolectric.Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
                 new android.content.ComponentName(app, VoiceService.class), session.onBind(null));
@@ -182,6 +183,7 @@ public class ScreenTest {
     @Test @Config(sdk = {29, 35})
     public void statusAreaFollowsServerHeaderOnlyWhileConnected() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
+        Legal.accept(app);
         VoiceService service = new VoiceService();
         org.robolectric.Shadows.shadowOf(app).setComponentNameAndServiceForBindService(
                 new android.content.ComponentName(app, VoiceService.class), service.onBind(null));
@@ -237,6 +239,7 @@ public class ScreenTest {
 
     @Test public void loginAndSoundSettings() throws Exception {
         var app = org.robolectric.RuntimeEnvironment.getApplication();
+        Legal.accept(app);
         VoiceService session = new VoiceService();
         org.robolectric.util.ReflectionHelpers.setField(session, "identity", new JSONObject());
         session.identityBusy = false;
@@ -395,6 +398,7 @@ public class ScreenTest {
             renderDialog(inCall, "connectedSettings");
             View inCallOptions = inCall.getWindow().getDecorView();
             assertNotNull(find(inCallOptions, "Звуки событий"));
+            assertNotNull(find(inCallOptions, "О приложении"));
             assertNull(find(inCallOptions, "Идентификатор TeamSpeak", session.identityLabel));
             inCall.dismiss();
             find(root, "Комната").performClick();

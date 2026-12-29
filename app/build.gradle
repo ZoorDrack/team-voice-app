@@ -3,6 +3,19 @@ plugins {
 }
 
 def ruStore = providers.gradleProperty('teamVoiceRuStore').orNull == 'true'
+def documents = ['privacy.html', 'terms.html', 'consent.html']
+def revision = java.security.MessageDigest.getInstance('SHA-256')
+documents.each { name ->
+    def html = rootProject.file("docs/$name").getText('UTF-8')
+    def body = html.find(/(?s)<article>.*?<\/article>/)
+    if (!body) throw new GradleException("Missing document text in $name")
+    revision.update(body.getBytes('UTF-8'))
+}
+def prepareDocuments = tasks.register('prepareDocuments', Sync) {
+    from rootProject.file('docs')
+    include documents
+    into layout.buildDirectory.dir('legalAssets')
+}
 
 android {
     namespace 'dev.teamvoice'
@@ -13,9 +26,12 @@ android {
         applicationId ruStore ? 'dev.teamvoice.mobile' : 'dev.teamvoice'
         minSdk 26
         targetSdk 35
-        versionCode 16
-        versionName '0.9.1'
+        versionCode 17
+        versionName '0.9.2'
+        buildConfigField 'String', 'DOCUMENT_REVISION', '"' + revision.digest().encodeHex() + '"'
     }
+    buildFeatures.buildConfig = true
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('legalAssets')
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -42,7 +58,7 @@ def buildVoice = tasks.register('buildVoice', Exec) {
     commandLine 'bash', 'build-android.sh', layout.buildDirectory.dir('rust').get().asFile.absolutePath
 }
 
-tasks.named('preBuild').configure { dependsOn buildVoice }
+tasks.named('preBuild').configure { dependsOn buildVoice, prepareDocuments }
 
 if (providers.gradleProperty('teamVoiceStoreImages').orNull == 'true') {
     def destination = layout.buildDirectory.dir('store-images')

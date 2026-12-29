@@ -157,7 +157,7 @@ public final class VoiceService extends Service {
     boolean ready() { return !identityBusy && identity != null; }
 
     void connect(Login login) {
-        if (active() || !ready() || !login.matches()) return;
+        if (active() || !ready() || !Legal.accepted(this) || !login.matches()) return;
         sessionId = java.util.UUID.randomUUID().toString();
         alerts.clear();
         sounds.stop();
