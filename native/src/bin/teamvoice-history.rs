@@ -44,6 +44,8 @@ struct Room {
 #[derive(Serialize, Deserialize)]
 struct Record {
     time: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    uid: String,
     author: String,
     text: String,
     mine: bool,
@@ -246,9 +248,13 @@ async fn run(cfg: &Config, dir: &Path, room: &Room, list: bool) -> Result<()> {
                             MessageTarget::Server | MessageTarget::Channel => {
                                 let server = matches!(target, MessageTarget::Server);
                                 if server && id != cfg.rooms[0].id { continue; }
+                                let uid = invoker.uid.as_deref().map(ToString::to_string)
+                                    .or_else(|| book.clients.get(&invoker.id)
+                                        .and_then(|c| c.uid.as_deref()).map(ToString::to_string))
+                                    .unwrap_or_default();
                                 log.append(&archive_path, server, Record {
                                     time: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64,
-                                    author: invoker.name, text: message, mine: reader,
+                                    uid, author: invoker.name, text: message, mine: reader,
                                 })?;
                             }
                             MessageTarget::Client(to) if reader && to == book.own_client => {

@@ -24,6 +24,8 @@ use tsproto_packets::packets::{AudioData, Direction, Flags, OutCommand, PacketTy
 pub struct Login {
     #[serde(default)]
     levels: HashMap<String, u16>,
+    #[serde(default)]
+    blocks: HashMap<String, u8>,
     host: String,
     port: u16,
     name: String,
@@ -48,6 +50,10 @@ pub enum Command {
     Level {
         key: String,
         percent: u16,
+    },
+    Block {
+        key: String,
+        mask: u8,
     },
     Avatar {
         key: String,
@@ -129,7 +135,7 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
     let book = con.get_state().map_err(describe)?;
     let missing = "Участник уже вышел";
     let packet = match cmd {
-        Command::Level { .. } | Command::Avatar { .. } => unreachable!(),
+        Command::Level { .. } | Command::Block { .. } | Command::Avatar { .. } => unreachable!(),
         Command::SetAvatar { .. } => unreachable!(),
         Command::Away { away, text } => {
             let mut p = OutCommand::new(
@@ -217,24 +223,53 @@ fn issue(con: &mut Connection, cmd: Command) -> Result<tsclientlib::MessageHandl
     packet.send_with_result(con).map_err(describe)
 }
 
+#[derive(Clone, Copy)]
+struct Mix {
+    volume: f32,
+    blocked: u8,
+}
+
+impl Mix {
+    // See BlockList.VOICE and BlockList.WHISPER. Text is filtered in VoiceService.
+    fn blocks(self, whisper: bool) -> bool {
+        self.blocked & (if whisper { 2 } else { 1 }) != 0
+    }
+}
+
+fn peer_uid(client: &tsclientlib::data::Client) -> String {
+    client
+        .uid
+        .as_deref()
+        .map(ToString::to_string)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("db-{}", client.database_id.0))
+}
+
 // A client number lasts only until disconnect. Rebind the mix to the actual
 // server and identity when the roster changes, including after a reconnect.
-fn local_gains(con: &Connection, levels: &HashMap<String, u16>) -> HashMap<u16, f32> {
+fn local_mix(
+    con: &Connection,
+    levels: &HashMap<String, u16>,
+    blocks: &HashMap<String, u8>,
+) -> HashMap<u16, Mix> {
     let mut gains = HashMap::new();
-    if levels.is_empty() {
+    if levels.is_empty() && blocks.is_empty() {
         return gains;
     }
     if let (Ok(book), Ok(server)) = (con.get_state(), con.get_server_key()) {
         let prefix = server.get_uid();
         for client in book.clients.values() {
-            let uid = client
-                .uid
-                .as_deref()
-                .map(ToString::to_string)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("db-{}", client.database_id.0));
-            if let Some(percent) = levels.get(&format!("{prefix}:{uid}")) {
-                gains.insert(client.id.0, f32::from((*percent).min(200)) / 100.);
+            let key = format!("{prefix}:{}", peer_uid(client));
+            let percent = levels.get(&key).copied().unwrap_or(100);
+            let blocked = blocks.get(&key).copied().unwrap_or(0);
+            if percent != 100 || blocked != 0 {
+                gains.insert(
+                    client.id.0,
+                    Mix {
+                        volume: f32::from(percent.min(200)) / 100.,
+                        blocked,
+                    },
+                );
             }
         }
     }
@@ -388,14 +423,22 @@ impl Session {
         }
         let mut con = options.connect().map_err(describe)?;
         let mut levels = login.levels;
+        let mut blocks = login.blocks;
         let mut gains = HashMap::new();
-        let rebind = |levels: &HashMap<String, u16>, con: &Connection| {
-            let gains = local_gains(con, levels);
-            for (id, queue) in self.audio.lock().unwrap().get_mut_queues() {
-                queue.volume = gains.get(id).copied().unwrap_or(1.);
-            }
-            gains
-        };
+        let rebind =
+            |levels: &HashMap<String, u16>, blocks: &HashMap<String, u8>, con: &Connection| {
+                let gains = local_mix(con, levels, blocks);
+                self.audio
+                    .lock()
+                    .unwrap()
+                    .get_mut_queues()
+                    .retain(|id, queue| {
+                        let mix = gains.get(id);
+                        queue.volume = mix.map_or(1., |m| m.volume);
+                        !mix.is_some_and(|m| m.blocks(queue.is_whispering()))
+                    });
+                gains
+            };
         let mut tx = Transmitter::default();
         let mut banners: Option<Arc<Mutex<Banners>>> = None;
         let mut dirty = false;
@@ -463,7 +506,11 @@ impl Session {
                     match cmd {
                         Command::Level { key, percent } => {
                             if percent == 100 { levels.remove(&key); } else { levels.insert(key, percent); }
-                            gains = rebind(&levels, &con);
+                            gains = rebind(&levels, &blocks, &con);
+                        }
+                        Command::Block { key, mask } => {
+                            if mask == 0 { blocks.remove(&key); } else { blocks.insert(key, mask); }
+                            gains = rebind(&levels, &blocks, &con);
                         }
                         Command::Avatar { key } => downloads.request(key),
                         Command::SetAvatar { data, hash } => {
@@ -492,7 +539,7 @@ impl Session {
                 event = async { con.events().next().await } => match event.ok_or("Сервер закрыл соединение")?.map_err(describe)? {
                     StreamItem::BookEvents(events) => {
                         dirty = true;
-                        if !levels.is_empty() { gains = rebind(&levels, &con); }
+                        if !levels.is_empty() || !blocks.is_empty() { gains = rebind(&levels, &blocks, &con); }
                         if banners.is_none() {
                             banners = Some(Banners::attach(&mut con)?);
                             con.get_state().map_err(describe)?.server.set_subscribed(true)
@@ -500,11 +547,15 @@ impl Session {
                         }
                         for event in events {
                             if let Event::Message { target, invoker, message } = event {
+                                let book = con.get_state().map_err(describe)?;
+                                if invoker.id == book.own_client { continue; }
+                                // The roster snapshot may arrive later than the message.
+                                let uid = invoker.uid.as_deref().map(ToString::to_string)
+                                    .filter(|id| !id.is_empty())
+                                    .or_else(|| book.clients.get(&invoker.id).map(peer_uid));
+                                let server = con.get_server_key().map_err(describe)?.get_uid();
                                 match target {
                                     MessageTarget::Server | MessageTarget::Channel => {
-                                        let book = con.get_state().map_err(describe)?;
-                                        // Our pending bubble is resolved by the command result.
-                                        if invoker.id == book.own_client { continue; }
                                         let channel = match target {
                                             MessageTarget::Server => 0,
                                             _ => {
@@ -514,12 +565,11 @@ impl Session {
                                             }
                                         };
                                         self.emit(json!({"type":"chat","channel":channel, "from":invoker.name,
-                                            "text":message}));
+                                            "uid":uid,"server":server,"text":message}));
                                     }
                                     MessageTarget::Client(_) | MessageTarget::Poke(_) => {
-                                        if invoker.id == con.get_state().map_err(describe)?.own_client { continue; }
                                         self.emit(json!({"type":"message","from":invoker.name,
-                                            "uid":invoker.uid.as_deref().map(ToString::to_string),
+                                            "uid":uid,"server":server,
                                             "poke":matches!(target, MessageTarget::Poke(_)), "text":message}));
                                     }
                                 }
@@ -527,15 +577,18 @@ impl Session {
                         }
                     }
                     StreamItem::Audio(packet) if con.can_receive_audio() => {
-                        let from = match packet.data().data() {
-                            AudioData::S2C { from, .. } | AudioData::S2CWhisper { from, .. } => *from,
+                        let (from, whisper) = match packet.data().data() {
+                            AudioData::S2C { from, .. } => (*from, false),
+                            AudioData::S2CWhisper { from, .. } => (*from, true),
                             _ => continue,
                         };
+                        let mix = gains.get(&from);
+                        if mix.is_some_and(|m| m.blocks(whisper)) { continue; }
                         let mut audio = self.audio.lock().unwrap();
                         if audio.get_queues().len() < 64 || audio.get_queues().contains_key(&from) {
                             if let Ok(Some(id)) = audio.handle_packet(from, packet) {
                                 if let Some(q) = audio.get_mut_queues().get_mut(&id) {
-                                    q.volume = gains.get(&id).copied().unwrap_or(1.);
+                                    q.volume = mix.map_or(1., |m| m.volume);
                                 }
                             }
                         }

@@ -212,13 +212,29 @@ fn ts6_loopback() {
         .find(|c| c["id"] == from)
         .unwrap();
     let key = format!("{}:{}", pin, source["uid"].as_str().unwrap());
-    for (whisper, percent) in [
-        (false, 100),
-        (false, 40),
-        (false, 0),
-        (true, 0),
-        (true, 100),
+    for (whisper, percent, mask) in [
+        (false, 100, 0),
+        (false, 40, 0),
+        (false, 0, 0),
+        (true, 0, 0),
+        (true, 100, 0),
+        (true, 100, 2),
+        (false, 40, 2),
+        (false, 100, 1),
+        (true, 100, 1),
+        (true, 100, 3),
+        (false, 100, 3),
+        (false, 100, 0),
     ] {
+        let blocked = mask & (if whisper { 2 } else { 1 }) != 0;
+        listener
+            .0
+            .commands
+            .try_send(Command::Block {
+                key: key.clone(),
+                mask,
+            })
+            .unwrap();
         listener
             .0
             .commands
@@ -254,10 +270,19 @@ fn ts6_loopback() {
             }
             std::thread::sleep(Duration::from_millis(20));
             received = received.max(listener.listen(from, whisper));
+            if blocked {
+                assert!(!listener
+                    .0
+                    .audio
+                    .lock()
+                    .unwrap()
+                    .get_queues()
+                    .contains_key(&from));
+            }
             overheard = overheard.max(other.listen(from, false));
         }
-        println!("Whisper={whisper}, volume={percent}, receiver peak={received}, bystander peak={overheard}");
-        if percent == 0 {
+        println!("Whisper={whisper}, block={mask}, volume={percent}, receiver peak={received}, bystander peak={overheard}");
+        if percent == 0 || blocked {
             assert_eq!(received, 0.0);
         } else {
             assert!(received > 0.01);
@@ -275,7 +300,10 @@ fn ts6_loopback() {
             Command::Text { id, db, text }
         };
         sender.0.commands.try_send(cmd).unwrap();
-        listener.wait_for(|v| v["type"] == "message" && v["text"] == "Тест" && v["poke"] == poke);
+        let message = listener
+            .wait_for(|v| v["type"] == "message" && v["text"] == "Тест" && v["poke"] == poke);
+        assert_eq!(message["uid"], source["uid"]);
+        assert_eq!(message["server"], pin);
         if !poke {
             sender.wait_for(|v| v["type"] == "privateSent");
         }
@@ -311,6 +339,8 @@ fn ts6_loopback() {
         assert!(sender.chat(1, room, local).is_empty());
         other.wait_for(|v| {
             v["type"] == "chat"
+                && v["uid"] == source["uid"]
+                && v["server"] == pin
                 && v["channel"] == room
                 && v["text"] == local
                 && v["from"] == "TeamVoiceA"
@@ -578,6 +608,14 @@ fn history_roundtrip(
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["text"], expected);
         assert_eq!(rows[0]["author"], "TeamVoiceA");
+        let author = joined["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|peer| peer["id"] == joined["me"])
+            .unwrap();
+        assert!(author["uid"].is_string());
+        assert_eq!(rows[0]["uid"], author["uid"]);
         assert_eq!(rows[0]["mine"], false);
     }
     assert!(!outsider
