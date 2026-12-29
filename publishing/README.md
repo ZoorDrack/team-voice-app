@@ -11,7 +11,7 @@
 ```bash
 ./gradlew -PteamVoiceRuStore=true :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
 ks="$HOME/.signing/teamvoice-rustore"
-bash publishing/sign-rustore.sh "$ks/TeamVoice-RuStore.p12" "$ks/store-password.txt" TeamVoice-RuStore-0.9.0-arm64.apk
+bash publishing/sign-rustore.sh "$ks/TeamVoice-RuStore.p12" "$ks/store-password.txt" TeamVoice-RuStore-0.9.1-arm64.apk
 ```
 
 Сценарий проверяет пакет, содержимое assets, подпись, отпечаток сертификата и выравнивание APK. В нём закреплён публичный отпечаток релиза этого проекта. Для независимого форка выберите собственное имя пакета и сертификат. Закрытый ключ нельзя восстановить по отпечатку. Храните зашифрованные резервные копии ключа и пароля раздельно, вне GitHub. Все обновления подписывайте тем же ключом. В RuStore передавайте подписанный APK. Загружать туда ключ для такого APK не требуется.
