@@ -9,6 +9,11 @@ local.properties
 *.apk
 .DS_Store
 *.p12
+*.pfx
+*.p12.b64
+store-password.txt
+keystore.properties
+*.aab
 history/config.json
 history/data/
 *.identity
