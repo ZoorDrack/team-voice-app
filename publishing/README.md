@@ -11,7 +11,7 @@
 ```bash
 ./gradlew -PteamVoiceRuStore=true :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
 ks="$HOME/.signing/teamvoice-rustore"
-bash publishing/sign-rustore.sh "$ks/TeamVoice-RuStore.p12" "$ks/store-password.txt" TeamVoice-RuStore-0.9.1-arm64.apk
+bash publishing/sign-rustore.sh "$ks/TeamVoice-RuStore.p12" "$ks/store-password.txt" TeamVoice-RuStore-0.9.2-arm64.apk
 ```
 
 Сценарий проверяет пакет, содержимое assets, подпись, отпечаток сертификата и выравнивание APK. В нём закреплён публичный отпечаток релиза этого проекта. Для независимого форка выберите собственное имя пакета и сертификат. Закрытый ключ нельзя восстановить по отпечатку. Храните зашифрованные резервные копии ключа и пароля раздельно, вне GitHub. Все обновления подписывайте тем же ключом. В RuStore передавайте подписанный APK. Загружать туда ключ для такого APK не требуется.
@@ -23,6 +23,22 @@ bash publishing/sign-rustore.sh "$ks/TeamVoice-RuStore.p12" "$ks/store-password.
 ```
 
 Тексты для карточки лежат в [ru](ru). Проверьте права на название и ресурсы, условия работы с внешними серверами, контакты, возрастную маркировку, правила и политику до отправки. Отдельно проверьте [требования к пользовательскому контенту](https://www.rustore.ru/help/developers/publishing-and-verifying-apps/requirement-apps). Подпись сама по себе не означает одобрения модерацией.
+
+## Документы в APK и на GitHub Pages
+
+В поле политики конфиденциальности RuStore укажите https://zoordrack.github.io/team-voice-app/privacy.html. На [странице документов](https://zoordrack.github.io/team-voice-app/) также опубликованы соглашение и согласие на обработку данных.
+
+Файлы `docs/privacy.html`, `docs/terms.html` и `docs/consent.html` входят в APK. Клиент отображает блоки `<article>` без подключения к интернету. При изменении этих блоков обновите дату редакции. Следующая сборка запросит согласие повторно. Изменения CSS или навигации сайта вне этих блоков на согласие не влияют. При подписании проверяется совпадение файлов в APK с исходниками.
+
+GitHub Pages публикует корень ветки `gh-pages`. После проверки и отправки изменений в `main` опубликуйте только содержимое каталога `docs` из того же коммита, что использован для APK. Эти команды рассчитаны на уже созданную ветку проекта. Проверьте изменения перед отправкой, особенно если страницы редактировались независимо.
+
+```bash
+git fetch origin gh-pages
+git diff origin/gh-pages HEAD:docs
+git push origin "$(git commit-tree HEAD:docs -p origin/gh-pages -m 'Update TeamVoice documents')":refs/heads/gh-pages
+```
+
+После завершения публикации откройте все три ссылки и сверьте редакции. Если пользователь обращается в поддержку, удалите переписку в течение 90 дней после решения вопроса, кроме случаев, когда закон требует иного срока.
 
 ## GitHub Actions
 
