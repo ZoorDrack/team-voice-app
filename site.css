@@ -1,0 +1,30 @@
+:root{color-scheme:dark;--text:#f3f7ff;--muted:#b1c1dc;--blue:#75c1ff;--line:#344661}
+*{box-sizing:border-box}
+body{margin:0;background:#101a2c;color:var(--text);font:17px/1.65 system-ui,sans-serif;overflow-wrap:anywhere}
+body::before{content:"";position:absolute;inset:0 0 auto;height:460px;background:radial-gradient(ellipse at 25% 0,#183963,transparent 68%);z-index:-1}
+header,main,footer{width:min(100% - 40px,760px);margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 24px}
+header{padding:26px 0;border-bottom:1px solid var(--line)}
+a{color:var(--blue);text-underline-offset:4px}
+a:focus-visible{outline:3px solid #f3c460;outline-offset:4px}
+a:hover{color:white}
+header a,footer a{font-size:15px}
+.brand{display:inline-flex;align-items:center;gap:12px;font-size:22px;font-weight:700;color:var(--text);text-decoration:none}
+.brand svg{width:32px;stroke:var(--blue);stroke-width:3;fill:none;stroke-linecap:round}
+main{padding:clamp(32px,7vw,70px) 0}
+h1,h2{line-height:1.16;text-wrap:balance;hyphens:auto}
+h1{font-size:clamp(1.6rem,5.3vw,2.85rem);margin:0 0 24px;letter-spacing:-.035em}
+h2{margin:36px 0 12px;font-size:1.25rem}
+p{color:#d6e1f2;margin:0 0 15px}
+article>p:first-child,.subtitle{color:var(--muted);font-size:15px}
+nav{display:grid;gap:14px;margin-top:32px}
+nav a{display:grid;grid-template-columns:1fr auto;gap:6px 16px;align-items:center;padding:22px 24px;border:1px solid var(--line);background:#1a2a44;border-radius:20px;text-decoration:none}
+nav a:hover{border-color:var(--blue);background:#203653}
+nav a::after{content:"→";grid-area:1/2/3/3;color:var(--blue);font-size:26px}
+nav strong{font-size:1.1rem;line-height:1.32;hyphens:auto;color:var(--text)}
+nav span,footer{font-size:15px;color:var(--muted)}
+footer{border-top:1px solid var(--line);padding:26px 0 44px}
+@media(max-width:480px){body{font-size:16px}nav a{padding:18px 16px;column-gap:8px}header{padding:18px 0}nav strong{font-size:1rem}}
+@media print{body,p,article>p:first-child,a,footer{background:white;color:black}body::before,header{display:none}main{padding:0}h2{break-after:avoid}}
+
+main>a:first-child{display:inline-block;margin-bottom:20px;font-size:15px}
