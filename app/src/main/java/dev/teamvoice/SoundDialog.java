@@ -23,7 +23,7 @@ final class SoundDialog {
     final AlertDialog dialog;
 
     SoundDialog(Ui ui, SharedPreferences prefs, AudioEngine audio, Runnable apply, Runnable eventSounds,
-                Runnable identity) {
+                Runnable identity, Runnable blockedUsers) {
         this.ui = ui;
         body = ui.line(true);
         ui.pad(body, 22, 12);
@@ -34,6 +34,12 @@ final class SoundDialog {
                 ui.icon(R.drawable.next, ACCENT, 18), null);
         ui.pad(sounds, 15, 11);
         ui.add(body, sounds, 0);
+        ui.gap(body, 8);
+        var blocked = ui.button("Чёрный список", PANEL, TEXT, v -> blockedUsers.run());
+        blocked.setCompoundDrawables(ui.icon(R.drawable.block, SUB, 21), null,
+                ui.icon(R.drawable.next, SUB, 18), null);
+        ui.pad(blocked, 15, 11);
+        ui.add(body, blocked, 0);
         ui.gap(body, 10);
         ui.add(body, ui.label("МИКРОФОН"), 32);
         RadioGroup group = new RadioGroup(ui.activity);

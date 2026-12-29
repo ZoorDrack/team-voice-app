@@ -418,7 +418,10 @@ public final class MainActivity extends Activity implements VoiceService.Listene
         var options = new SoundDialog(ui, prefs, service == null ? null : service.audio,
                 () -> { if (service != null) service.applySettings(); },
                 () -> eventDialog = new EventDialog(ui, this::pickSound, () -> eventDialog = null),
-                identity);
+                identity, () -> {
+                    if (service != null) BlockDialog.show(ui, service);
+                    else notice("Служба ещё запускается. Попробуйте снова.");
+                });
         settingsDialog = options;
         options.updateIdentity(service, loading);
         options.dialog.setOnDismissListener(d -> {

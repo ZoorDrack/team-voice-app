@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Binder;
 import android.os.Handler;
@@ -74,6 +75,7 @@ public final class VoiceService extends Service {
     final ChatLog chats = new ChatLog();
     private final HistorySync sync = new HistorySync(chats);
     private ChatStore chatStore;
+    private BlockList blocks;
     private boolean historyError;
     final ConnectionStatus network = new ConnectionStatus();
     final Set<Integer> speakers = new HashSet<>();
@@ -86,6 +88,7 @@ public final class VoiceService extends Service {
         identities = new IdentityStore(this);
         passwords = new PasswordStore(this);
         chatStore = new ChatStore(this);
+        blocks = new BlockList(this);
         book = new ServerBook(getSharedPreferences("voice", MODE_PRIVATE));
         loadIdentity(null, null);
         NotificationManager notifications = getSystemService(NotificationManager.class);
@@ -174,7 +177,8 @@ public final class VoiceService extends Service {
             handle = Bridge.open(json("host", endpoint.host, "port", endpoint.port, "name", profile.nick,
                     "channel", profile.channel, "channel_password", login.channel.password,
                     "password", login.server.password, "pin", login.pin(), "identity", identity.optString("key"),
-                    "muted", muted, "deaf", deaf, "levels", new ParticipantAudio(this).levels()).toString());
+                    "muted", muted, "deaf", deaf, "levels", new ParticipantAudio(this).levels(),
+                    "blocks", blocks.audio()).toString());
             if (!active()) throw new IllegalStateException();
             renewWake.run();
             main.postDelayed(timeout, 35000);
@@ -274,6 +278,8 @@ public final class VoiceService extends Service {
                 }
                 Rooms previous = rooms;
                 rooms = updated;
+                if (blocks != null && (previous == null || !previous.uid.equals(rooms.uid)))
+                    chats.filter(blocks.messageIds(rooms.uid));
                 if (profile != null) {
                     bindHistory(ChatLog.SERVER);
                     if (rooms.room > 0) bindHistory(rooms.room);
@@ -333,7 +339,10 @@ public final class VoiceService extends Service {
                 boolean whispering = speakers.stream().anyMatch(id -> id < 0);
                 speakers.clear();
                 JSONArray ids = event.getJSONArray("ids");
-                for (int i = 0; i < ids.length(); i++) speakers.add(ids.getInt(i));
+                for (int i = 0; i < ids.length(); i++) {
+                    int id = ids.getInt(i);
+                    if (!blockedSpeaker(id)) speakers.add(id);
+                }
                 if (!whispering && speakers.stream().anyMatch(id -> id < 0)) cue(SoundEvent.WHISPER);
                 break;
             case "closed":
@@ -354,10 +363,11 @@ public final class VoiceService extends Service {
                 });
                 break;
             case "chat":
+                if (blockedEvent(event, BlockList.MESSAGES)) break;
                 long channel = event.getLong("channel");
                 String author = event.getString("from");
                 String message = event.getString("text");
-                chats.receive(channel, author, message);
+                chats.receive(channel, author, message, sender(event));
                 if (rooms != null && (channel == ChatLog.SERVER || channel == rooms.room))
                     cue(channel == ChatLog.SERVER ? SoundEvent.SERVER_MESSAGE : SoundEvent.ROOM_MESSAGE);
                 if (listener == null || !listener.reading(channel))
@@ -371,6 +381,7 @@ public final class VoiceService extends Service {
                 cue(SoundEvent.SENT);
                 break;
             case "message":
+                if (blockedEvent(event, event.getBoolean("poke") ? BlockList.POKES : BlockList.MESSAGES)) break;
                 if (!event.getBoolean("poke") && sync.accept(rooms, event.optString("uid"), event.getString("text")))
                     break;
                 cue(event.getBoolean("poke") ? SoundEvent.POKE : SoundEvent.PRIVATE_MESSAGE);
@@ -392,6 +403,42 @@ public final class VoiceService extends Service {
             for (int i = 0; i < items.length; i += 2) result.put((String) items[i], items[i + 1]);
         } catch (JSONException e) { throw new IllegalArgumentException(e); }
         return result;
+    }
+
+    BlockList blocks(Context context) {
+        if (blocks == null) blocks = new BlockList(context);
+        return blocks;
+    }
+
+    private static String sender(JSONObject event) {
+        return event.isNull("uid") ? "" : event.optString("uid");
+    }
+
+    private boolean blockedEvent(JSONObject event, int kind) {
+        String server = event.optString("server", rooms == null ? "" : rooms.uid);
+        return blocks != null && blocks.blocked(server, sender(event), kind);
+    }
+
+    private boolean blockedSpeaker(int id) {
+        if (blocks == null || rooms == null) return false;
+        var peer = rooms.peers.get(Math.abs(id));
+        int kind = id < 0 ? BlockList.WHISPER : BlockList.VOICE;
+        return peer != null && (blocks.mask(ParticipantAudio.key(rooms, peer)) & kind) != 0;
+    }
+
+    boolean changeBlock(BlockList.Entry entry, int mask) {
+        int old = blocks.mask(entry.key);
+        // The native mixer has its own queue. Commit the UI change only once it accepts the rule.
+        if (active() && ((old ^ mask) & BlockList.AUDIO) != 0 &&
+                !Bridge.command(handle, json("action", "block", "key", entry.key,
+                        "mask", mask & BlockList.AUDIO).toString())) return false;
+        blocks.save(entry, mask);
+        if (rooms != null) {
+            chats.filter(blocks.messageIds(rooms.uid));
+            speakers.removeIf(this::blockedSpeaker);
+            if (listener != null) listener.refresh();
+        }
+        return true;
     }
 
     private void send(JSONObject cmd) {

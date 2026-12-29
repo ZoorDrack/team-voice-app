@@ -304,6 +304,8 @@ final class ChatPanel {
         if (open() && rendered != current.revision) {
             boolean scroll = !list.canScrollVertically(1);
             rendered = current.revision;
+            adapter.visible.clear();
+            for (var message : current.messages) if (!log.hidden(message)) adapter.visible.add(message);
             adapter.notifyDataSetChanged();
             if (scroll) bottom();
         }
@@ -312,13 +314,13 @@ final class ChatPanel {
 
     private void bottom() {
         if (current == null) return;
-        if (!current.messages.isEmpty()) list.setSelection(current.messages.size() - 1);
+        if (adapter.getCount() > 0) list.setSelection(adapter.getCount() - 1);
         markRead();
     }
 
     private void markRead() {
         if (current.unread == 0) return;
-        current.unread = 0;
+        current.markRead();
         updateCounters();
     }
 
@@ -346,8 +348,9 @@ final class ChatPanel {
     }
 
     private final class Messages extends BaseAdapter {
-        @Override public int getCount() { return current == null ? 0 : current.messages.size(); }
-        @Override public ChatLog.Message getItem(int i) { return current.messages.get(i); }
+        final java.util.List<ChatLog.Message> visible = new java.util.ArrayList<>();
+        @Override public int getCount() { return current == null ? 0 : visible.size(); }
+        @Override public ChatLog.Message getItem(int i) { return visible.get(i); }
         @Override public long getItemId(int i) { return i; }
 
         @Override public View getView(int i, View convert, ViewGroup parent) {

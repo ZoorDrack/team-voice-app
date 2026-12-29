@@ -102,7 +102,8 @@ final class HistorySync {
             var rows = ChatStore.parse(job.data.toByteArray(), 50);
             log.merge(chat, rows);
             chat.synced = true;
-            status(chat, "");
+            status(chat, rows.stream().anyMatch(log::unknownArchiveAuthor)
+                    ? "Часть архива скрыта. Для фильтрации по автору обновите TeamVoice History." : "");
         } catch (Exception e) {
             status(chat, "Не удалось получить историю целиком. Повторите запрос.");
         }

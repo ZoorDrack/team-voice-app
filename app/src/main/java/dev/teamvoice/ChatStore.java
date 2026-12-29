@@ -118,7 +118,9 @@ final class ChatStore {
             long time = row.getLong("time");
             if (author.length() > 256 || text.length() > 4096 || time <= 0 || time > 253402300799999L)
                 throw new IllegalArgumentException();
-            result.add(ChatLog.Message.saved(row.getBoolean("mine"), author, text, time));
+            String uid = row.isNull("uid") ? "" : row.optString("uid");
+            if (uid.length() > 128) throw new IllegalArgumentException();
+            result.add(ChatLog.Message.saved(row.getBoolean("mine"), author, text, time, uid));
         }
         return result;
     }
@@ -137,7 +139,7 @@ final class ChatStore {
         JSONArray rows = new JSONArray();
         for (var m : messages) {
             rows.put(new JSONObject().put("mine", m.mine()).put("time", m.time)
-                    .put("author", m.author).put("text", m.text));
+                    .put("uid", m.uid).put("author", m.author).put("text", m.text));
         }
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, keys.get());

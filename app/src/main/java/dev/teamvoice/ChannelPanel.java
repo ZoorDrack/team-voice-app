@@ -27,6 +27,7 @@ final class ChannelPanel {
     private final Ui ui;
     private final VoiceService service;
     private final ParticipantAudio levels;
+    private final BlockList blocks;
     private final Consumer<String> pickPhoto;
     private final ServerCard serverCard;
     private final TextView destination, talk, whisperHint;
@@ -51,6 +52,7 @@ final class ChannelPanel {
         this.ui = ui;
         this.service = service;
         levels = new ParticipantAudio(ui.activity);
+        blocks = service.blocks(ui.activity);
         this.pickPhoto = pickPhoto;
         body = ui.line(true);
         LinearLayout top = ui.line(false);
@@ -444,6 +446,15 @@ final class ChannelPanel {
         scroll.addView(body);
         var dialog = ui.alert().setTitle(peer.name).setView(scroll)
                 .setPositiveButton("Готово", null).create();
+        var entry = BlockList.Entry.from(service.rooms, peer);
+        if (entry != null) {
+            String caption = blocks.mask(key) == 0 ? "Добавить в чёрный список" : "Изменить блокировку";
+            ui.add(body, ui.button(caption, 0xff432736, RED, v -> {
+                dialog.dismiss();
+                BlockDialog.edit(ui, service, entry, adapter::notifyDataSetChanged);
+            }), 0);
+            ui.gap(body, 6);
+        }
         for (String action : new String[]{"Шепнуть", "Толкнуть", "Личное сообщение"}) {
             ui.add(body, ui.button(action, TILE, TEXT, v -> {
                 dialog.dismiss();
@@ -603,7 +614,15 @@ final class ChannelPanel {
                 view.addView(strip, ui.dp(Math.min(limit, badges.getChildCount() * 22)), ui.dp(20));
             }
             if (peer.id != service.rooms.me) {
-                int level = levels.effective(ParticipantAudio.key(service.rooms, peer));
+                String key = ParticipantAudio.key(service.rooms, peer);
+                int mask = blocks.mask(key);
+                if (mask != 0) {
+                    ui.gap(view, 5);
+                    var block = ui.image(R.drawable.block, RED, 17);
+                    block.setContentDescription("Чёрный список. " + BlockDialog.summary(mask));
+                    view.addView(block, ui.dp(17), ui.dp(17));
+                }
+                int level = levels.effective(key);
                 if (level != 100) {
                     var mark = ui.text(level == 0 ? "Без звука" : level + "%", 12, level == 0 ? RED : SUB, true);
                     ui.pad(mark, 4, 2);

@@ -524,7 +524,32 @@ public class ScreenTest {
             renderDialog(volumeDialog, "volumes");
             find(participant, "Сбросить до 100%").performClick();
             assertEquals(0, levels.levels().length());
-            volumeDialog.dismiss();
+            find(participant, "Добавить в чёрный список").performClick();
+            var editBlock = ShadowAlertDialog.getLatestAlertDialog();
+            View editor = editBlock.getWindow().getDecorView();
+            renderDialog(editBlock, "blockEditor");
+            for (String item : new String[]{"Голос в комнате", "Шёпот", "Сообщения", "Толчки"})
+                assertTrue(((android.widget.Switch) find(editor, item)).isChecked());
+            find(editor, "Голос в комнате").performClick();
+            editBlock.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            var savedBlocks = new BlockList(activity);
+            assertEquals(BlockList.ALL ^ BlockList.VOICE, savedBlocks.mask("test:db-20"));
+            assertEquals(BlockList.WHISPER, savedBlocks.audio().getInt("test:db-20"));
+            assertEquals(0, savedBlocks.mask("other:db-20"));
+            render(panel.body, "blockedPeer");
+            assertNotNull(find(panel.body, "Чёрный список. Шёпот · Сообщения · Толчки"));
+            BlockDialog.show(new Ui(activity), session);
+            var allBlocks = ShadowAlertDialog.getLatestAlertDialog();
+            View blockList = allBlocks.getWindow().getDecorView();
+            renderDialog(allBlocks, "blockList");
+            ((View) find(blockList, "Кирилл").getParent()).performClick();
+            var changeBlock = ShadowAlertDialog.getLatestAlertDialog();
+            assertFalse(((android.widget.Switch) find(changeBlock.getWindow().getDecorView(),
+                    "Голос в комнате")).isChecked());
+            find(changeBlock.getWindow().getDecorView(), "Снять блокировку").performClick();
+            assertTrue(savedBlocks.entries().isEmpty());
+            assertNotNull(find(blockList, "Список пуст"));
+            allBlocks.dismiss();
             render(panel.body, "volumeClosed");
             int heightWithButton = tree.getHeight() - tree.getPaddingBottom();
             View talk = find(panel.body, "Удерживайте, чтобы говорить");

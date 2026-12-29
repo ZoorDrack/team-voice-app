@@ -54,7 +54,7 @@ public class HistoryTest {
         assertNotEquals(scope, ChatStore.scope("host2", "person", state, 2));
         store.setBot(scope, BOT);
         store.bind(log, 2, scope, () -> {}, () -> fail("storage"));
-        log.receive(2, "Кирилл", "local-message");
+        log.receive(2, "Кирилл", "local-message", "stable-id");
         var chat = log.conversation(2);
         await(() -> !chat.loading);
         log.result(log.outgoing(2, "Успех"), "", false);
@@ -73,6 +73,10 @@ public class HistoryTest {
         assertEquals(1, loaded.unread);
         assertEquals(3, loaded.messages.size());
         assertEquals("local-message", loaded.messages.get(0).text);
+        assertEquals("stable-id", loaded.messages.get(0).uid);
+        fresh.filter(java.util.Set.of("stable-id"));
+        assertTrue(fresh.hidden(loaded.messages.get(0)));
+        assertFalse(fresh.hidden(loaded.messages.get(2)));
         assertTrue(loaded.messages.get(1).mine());
         assertEquals("Новое", loaded.messages.get(2).text);
         File file = new File(new File(app.getNoBackupFilesDir(), "chats"), scope);

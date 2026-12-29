@@ -166,9 +166,14 @@ public class StoreMediaTest {
             var controls = ShadowAlertDialog.getLatestAlertDialog();
             ((SeekBar) find(controls.getWindow().getDecorView(), "Громкость участника")).setProgress(75);
             modal(root, controls, "03-voice");
+            BlockDialog.edit(ui, service, BlockList.Entry.from(service.rooms, service.rooms.peers.get(2)), () -> {});
+            var privacy = ShadowAlertDialog.getLatestAlertDialog();
+            find(privacy.getWindow().getDecorView(), "Голос в комнате").performClick();
+            modal(root, privacy, "07-block");
             find(root, "Статус подключения").performClick();
             modal(root, ShadowAlertDialog.getLatestAlertDialog(), "04-connection");
-            var sound = new SoundDialog(ui, prefs, service.audio, () -> {}, () -> {}, null);
+            var sound = new SoundDialog(ui, prefs, service.audio, () -> {}, () -> {}, null,
+                    () -> BlockDialog.show(ui, service));
             modal(root, sound.dialog, "05-audio");
             long t = 1717261200000L;
             var log = service.chats;

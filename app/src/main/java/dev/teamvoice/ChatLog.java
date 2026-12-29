@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 
 /** Session memory on the service's main thread. Zero is reserved for the server chat. */
 final class ChatLog {
@@ -15,16 +16,18 @@ final class ChatLog {
 
     static final class Message {
         final long serial, time;
-        final String author, text;
+        final String author, text, uid;
+        boolean unread;
         // null while awaiting the TS command result, empty on success.
         String error;
 
         Message(long serial, String author, String text) {
-            this(serial, author, text, System.currentTimeMillis());
+            this(serial, author, text, System.currentTimeMillis(), "");
         }
 
-        private Message(long serial, String author, String text, long time) {
+        private Message(long serial, String author, String text, long time, String uid) {
             this.serial = serial;
+            this.uid = uid;
             this.author = author;
             this.text = text;
             this.time = time;
@@ -32,7 +35,11 @@ final class ChatLog {
         }
 
         static Message saved(boolean mine, String author, String text, long time) {
-            return new Message(mine ? -1 : 0, mine ? "Вы" : author, text, time);
+            return saved(mine, author, text, time, "");
+        }
+
+        static Message saved(boolean mine, String author, String text, long time, String uid) {
+            return new Message(mine ? -1 : 0, mine ? "Вы" : author, text, time, uid);
         }
 
         boolean mine() { return serial != 0; }
@@ -55,17 +62,46 @@ final class ChatLog {
         Conversation(long channel) { this.channel = channel; }
 
         void add(Message message) {
-            if (messages.size() == MAX_MESSAGES) messages.remove(0);
+            if (messages.size() == MAX_MESSAGES && messages.remove(0).unread) unread--;
             messages.add(message);
-            if (!message.mine()) unread = Math.min(unread + 1, messages.size());
+            if (!message.mine()) {
+                message.unread = true;
+                unread++;
+            }
             revision++;
+        }
+
+        void markRead() {
+            for (Message message : messages) message.unread = false;
+            unread = 0;
         }
     }
 
     private final LinkedHashMap<Long, Conversation> rooms = new LinkedHashMap<>(16, .75f, true);
     private Conversation server = new Conversation(SERVER);
+    private Set<String> blocked = java.util.Collections.emptySet();
     private long serial;
     int revision;
+
+    void filter(Set<String> ids) {
+        if (blocked.equals(ids)) return;
+        blocked = ids;
+        var all = new ArrayList<>(rooms.values());
+        all.add(server);
+        for (Conversation chat : all) {
+            for (Message m : chat.messages) if (m.unread && hidden(m)) {
+                m.unread = false;
+                chat.unread--;
+            }
+            chat.revision++;
+        }
+        revision++;
+    }
+
+    boolean hidden(Message m) { return !m.mine() && blocked.contains(m.uid); }
+    boolean unknownArchiveAuthor(Message m) {
+        return !blocked.isEmpty() && !m.mine() && m.uid.isEmpty();
+    }
 
     Conversation conversation(long channel) {
         if (channel == SERVER) return server;
@@ -108,8 +144,13 @@ final class ChatLog {
     }
 
     void receive(long channel, String author, String text) {
+        receive(channel, author, text, "");
+    }
+
+    void receive(long channel, String author, String text, String uid) {
+        if (blocked.contains(uid)) return;
         Conversation chat = conversation(channel);
-        chat.add(new Message(0, author, text));
+        chat.add(new Message(0, author, text, System.currentTimeMillis(), uid));
         chat.save.run();
         revision++;
     }
@@ -124,12 +165,14 @@ final class ChatLog {
         boolean[] used = new boolean[chat.messages.size()];
         List<Message> added = new ArrayList<>();
         for (Message old : history) {
+            if (hidden(old) || unknownArchiveAuthor(old)) continue;
             int match = -1;
             long best = 30_001;
             for (int i = 0; i < used.length; i++) {
                 Message local = chat.messages.get(i);
                 long delta = Math.abs(local.time - old.time);
                 if (!used[i] && delta < best && !local.failed() && local.mine() == old.mine()
+                        && (old.uid.isEmpty() || local.uid.isEmpty() || old.uid.equals(local.uid))
                         && local.author.equals(old.author) && local.text.equals(old.text)) {
                     match = i;
                     best = delta;
@@ -141,8 +184,11 @@ final class ChatLog {
         if (added.isEmpty()) return;
         chat.messages.addAll(added);
         chat.messages.sort(Comparator.comparingLong(m -> m.time));
-        if (chat.messages.size() > MAX_MESSAGES)
-            chat.messages.subList(0, chat.messages.size() - MAX_MESSAGES).clear();
+        if (chat.messages.size() > MAX_MESSAGES) {
+            var expired = chat.messages.subList(0, chat.messages.size() - MAX_MESSAGES);
+            for (var m : expired) if (m.unread) chat.unread--;
+            expired.clear();
+        }
         chat.revision++;
         revision++;
         chat.save.run();
@@ -177,6 +223,7 @@ final class ChatLog {
     }
 
     void clear() {
+        blocked = java.util.Collections.emptySet();
         rooms.clear();
         server = new Conversation(SERVER);
         // Keep serials unique across sessions so old timeouts cannot affect a new send.
