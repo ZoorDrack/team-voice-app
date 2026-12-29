@@ -105,6 +105,10 @@ rustup target add aarch64-linux-android
 
 Задача `buildVoice` компилирует Rust и статически линкует Opus. Для нестандартного пути к NDK задайте `ANDROID_NDK_HOME`. При первой сборке требуется доступ к Maven Central, Google Maven, GitHub и crates.io.
 
+#### Сборка для RuStore
+
+[Инструкция для RuStore](publishing/README.md) описывает отдельный пакет `dev.teamvoice.mobile`, локальную подпись APK, хранение ключа и подготовку изображений карточки.
+
 #### Личная сборка со звуковым пакетом
 
 В репозитории нет записей TeamSpeak. Базовая сборка использует короткие сигналы Android, также можно назначать свои файлы в приложении. Если у вас есть права на локальный пакет, подготовьте отдельный каталог за пределами проекта. Разместите в нём только нужные WAV-файлы в подпапках `notifications/default/` и `notifications/default_male/` с исходными именами из папки `sound` настольного клиента. Список имён задан в [SoundEvent.java](app/src/main/java/dev/teamvoice/SoundEvent.java). Для общих сигналов чатов и шёпота используется папка `default`.

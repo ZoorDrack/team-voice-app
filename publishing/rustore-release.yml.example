@@ -1,0 +1,61 @@
+name: RuStore APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ZoorDrack/team-voice-app'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and test without signing credentials
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+          rustup target add aarch64-linux-android
+          ./gradlew --no-daemon -PteamVoiceRuStore=true :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: rustore-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: sdkmanager 'build-tools;35.0.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned
+          path: app/build/outputs/apk/release/
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          KEY_B64: ${{ secrets.RUSTORE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RUSTORE_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d "$RUNNER_TEMP/rustore.XXXXXXXX")
+          trap 'rm -f "$dir/key.p12" "$dir/password"; rmdir "$dir"' EXIT
+          printf '%s' "$KEY_B64" | base64 --decode > "$dir/key.p12"
+          printf '%s\n' "$STORE_PASSWORD" > "$dir/password"
+          unset KEY_B64 STORE_PASSWORD
+          bash publishing/sign-rustore.sh "$dir/key.p12" "$dir/password" TeamVoice-RuStore-arm64.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-rustore
+          path: TeamVoice-RuStore-arm64.apk
+          if-no-files-found: error
+          retention-days: 7
