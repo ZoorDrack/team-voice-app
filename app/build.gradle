@@ -44,6 +44,14 @@ def buildVoice = tasks.register('buildVoice', Exec) {
 
 tasks.named('preBuild').configure { dependsOn buildVoice }
 
+if (providers.gradleProperty('teamVoiceStoreImages').orNull == 'true') {
+    def destination = layout.buildDirectory.dir('store-images')
+    tasks.withType(Test).configureEach {
+        outputs.dir(destination)
+        systemProperty 'testScreens', destination.get().asFile.absolutePath + File.separator
+    }
+}
+
 dependencies {
     implementation 'com.caverock:androidsvg:1.4'
     testImplementation 'junit:junit:4.13.2'

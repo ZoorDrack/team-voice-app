@@ -814,7 +814,7 @@ public class ScreenTest {
     }
 
     // Test image with light and dark areas to check header contrast. Never packaged in the app.
-    private static Bitmap sampleBanner() {
+    static Bitmap sampleBanner() {
         var image = Bitmap.createBitmap(1000, 240, Bitmap.Config.ARGB_8888);
         var canvas = new Canvas(image);
         var paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -850,7 +850,7 @@ public class ScreenTest {
         assertEquals(text, root.getWidth() / 2, center, 2);
     }
 
-    private static View find(View root, String... labels) {
+    static View find(View root, String... labels) {
         for (String label : labels) {
             if (label.equals(root.getContentDescription()) ||
                 (root instanceof TextView t && label.equals(t.getText().toString()))) return root;
@@ -884,7 +884,7 @@ public class ScreenTest {
         assertTrue(check.getAsBoolean());
     }
 
-    private static Bitmap render(View view, String name, int w, int h) throws Exception {
+    static Bitmap render(View view, String name, int w, int h) throws Exception {
         view.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, w, h);
@@ -892,7 +892,7 @@ public class ScreenTest {
         image.eraseColor(Ui.BG);
         view.draw(new Canvas(image));
         String folder = System.getProperty("testScreens");
-        if (folder != null) try (var stream = new FileOutputStream(folder + name + ".png")) {
+        if (folder != null && name != null) try (var stream = new FileOutputStream(folder + name + ".png")) {
             image.compress(Bitmap.CompressFormat.PNG, 100, stream);
         }
         return image;
